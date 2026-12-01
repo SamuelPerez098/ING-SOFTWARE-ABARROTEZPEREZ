@@ -7,10 +7,6 @@ import com.example.ing_software_abarrotezperez.ai.models.QueryParameters
 import com.example.ing_software_abarrotezperez.ai.repository.AssistantRepository
 import java.time.LocalDate
 
-/**
- * Lista blanca de herramientas. El motor de interpretación (reglas o LLM) solo puede elegir una
- * [AssistantIntent]; aquí se mapea a código Kotlin fijo. No existe ningún camino para ejecutar SQL libre.
- */
 class ToolRegistry(
     repo: AssistantRepository,
     config: AssistantConfig,
@@ -31,6 +27,8 @@ class ToolRegistry(
             AssistantIntent.INVENTORY_VALUE -> inventory.inventoryValue(params)
             AssistantIntent.SEARCH_PRODUCT -> inventory.searchProduct(params)
             AssistantIntent.RESTOCK_NEEDS -> inventory.restockNeeds(params)
+            AssistantIntent.GROUP_BY_BRAND -> inventory.groupByBrand(params)
+            AssistantIntent.GROUP_BY_CATEGORY -> inventory.groupByCategory(params)
             AssistantIntent.EXPIRING_SOON -> expiration.expiringSoon(params)
             AssistantIntent.EXPIRED -> expiration.expired(params)
             AssistantIntent.TOP_SELLING -> sales.topSelling(params)
@@ -46,8 +44,8 @@ class ToolRegistry(
             AssistantIntent.HELP -> help()
             AssistantIntent.UNKNOWN -> AssistantResponse(
                 AssistantIntent.UNKNOWN,
-                "No estoy seguro de qué quieres consultar. Prueba con algo como \"productos que caducan en 3 semanas\" " +
-                    "o \"mis 5 productos más vendidos\".",
+                "No estoy seguro de qué quieres consultar. Prueba con algo como \"clasifica mis productos por marca\" " +
+                        "o \"mis 5 productos más vendidos\".",
                 needsClarification = true
             )
         }
@@ -61,16 +59,18 @@ class ToolRegistry(
     private fun help() = AssistantResponse(
         AssistantIntent.HELP,
         "Puedo consultar tu tienda sin Internet. Pregúntame, por ejemplo:\n" +
-            "• Productos que caducan en las próximas 3 semanas\n" +
-            "• Mis 5 productos más vendidos / menos vendidos\n" +
-            "• Productos con pocas existencias o agotados\n" +
-            "• Cuánto vendí esta semana o el mes anterior\n" +
-            "• Cuánto tengo invertido en inventario\n" +
-            "• Qué productos necesito comprar\n" +
-            "• Productos sin ventas el último mes\n" +
-            "• Mermas y pérdidas\n" +
-            "• Cómo va tu tienda (resumen)\n" +
-            "• Quién te debe y cuánto (fiados)\n" +
-            "• Tu ticket promedio"
+                "• Clasifica mis productos por marca o por tipo\n" +
+                "• Qué refrescos tengo / productos de Sabritas\n" +
+                "• Productos que caducan en las próximas 3 semanas\n" +
+                "• Mis 5 productos más vendidos / menos vendidos\n" +
+                "• Productos con pocas existencias o agotados\n" +
+                "• Cuánto vendí esta semana o el mes anterior\n" +
+                "• Cuánto tengo invertido en inventario\n" +
+                "• Qué productos necesito comprar\n" +
+                "• Productos sin ventas el último mes\n" +
+                "• Mermas y pérdidas\n" +
+                "• Cómo va tu tienda (resumen)\n" +
+                "• Quién te debe y cuánto (fiados)\n" +
+                "• Tu ticket promedio"
     )
 }

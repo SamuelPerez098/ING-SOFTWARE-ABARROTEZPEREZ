@@ -12,6 +12,8 @@ enum class AssistantIntent {
     NO_MOVEMENT, LOW_ROTATION, SHRINKAGE,
     // Conversación
     HELP, UNKNOWN,
+    // Clasificación
+    GROUP_BY_BRAND, GROUP_BY_CATEGORY,
     // Resumen de tienda (paso 4)
     STORE_SUMMARY, COBRANZA, TICKET_PROMEDIO
 }

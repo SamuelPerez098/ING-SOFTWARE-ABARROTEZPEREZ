@@ -9,11 +9,6 @@ import com.example.ing_software_abarrotezperez.ai.models.TimePeriod
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-/**
- * Motor de interpretación por reglas: clasifica la intención ([IntentClassifier]), extrae datos
- * ([EntityExtractor]), reconoce productos ([ProductCatalog]) y decide si ejecutar o pedir aclaración.
- * Solo produce una [AssistantIntent] de la lista blanca más parámetros; nunca SQL.
- */
 class QueryParser(
     private val catalog: ProductCatalog = ProductCatalog.EMPTY,
     private val clock: () -> LocalDate = { LocalDate.now() }
@@ -31,7 +26,13 @@ class QueryParser(
         val cls = classifier.classify(t)
         val e = extractor.extract(t)
         val top = cls.top
-        val products = catalog.matching(e.residual)
+        val hasFilter = e.brand != null || e.category != null
+        val products = if (hasFilter) emptyList() else catalog.matching(e.residual)
+
+        // Marca o categoría mencionada sin otra intención clara -> busca productos de esa marca o tipo.
+        if (hasFilter && (cls.status == ClassificationStatus.NONE || cls.status == ClassificationStatus.WEAK ||
+                    top?.intent == SEARCH_PRODUCT))
+            return build(SEARCH_PRODUCT, e, t, 0.9f)
 
         // Producto mencionado sin otra intención clara: se interpreta como búsqueda de producto.
         if (products.isNotEmpty() && (cls.status == ClassificationStatus.NONE || cls.status == ClassificationStatus.WEAK ||
@@ -42,8 +43,8 @@ class QueryParser(
         if (products.isNotEmpty() && cls.status == ClassificationStatus.CONFIDENT && top != null && top.intent in NOT_PER_PRODUCT)
             return InterpretationResult(UNKNOWN, candidates = listOf(top.intent, SEARCH_PRODUCT), clarification =
                 "Todavía no puedo filtrar eso por producto (${products.first().name}). " +
-                    "Puedo mostrarte su stock y precio si preguntas \"cuántas ${products.first().name} tengo\", " +
-                    "o la consulta general sin filtrar por producto.")
+                        "Puedo mostrarte su stock y precio si preguntas \"cuántas ${products.first().name} tengo\", " +
+                        "o la consulta general sin filtrar por producto.")
 
         return when (cls.status) {
             ClassificationStatus.NONE ->
@@ -60,10 +61,6 @@ class QueryParser(
         }
     }
 
-    /**
-     * Construye la interpretación para una intención ya decidida (p. ej. por el modelo local).
-     * Los datos explícitos del texto (fechas, cantidades) mandan; [hint] solo rellena lo que falte.
-     */
     fun interpretAs(
         intent: AssistantIntent, raw: String, hint: QueryParameters,
         source: InterpretationSource, confidence: Float
@@ -79,7 +76,9 @@ class QueryParser(
             days = if (usesDays) base.days ?: hint.days ?: hint.period?.days?.toInt() else base.days,
             period = if (usesPeriod) base.period ?: hint.period ?: hint.days?.let { TimePeriod.lastDays(it, now) } else base.period,
             comparePeriod = base.comparePeriod ?: hint.comparePeriod,
-            productQuery = base.productQuery ?: hint.productQuery
+            productQuery = base.productQuery ?: hint.productQuery,
+            brand = base.brand ?: hint.brand,
+            category = base.category ?: hint.category
         )
         return InterpretationResult(intent, merged, confidence, source)
     }
@@ -88,7 +87,7 @@ class QueryParser(
         val names = options.map { LABELS.getValue(it) }
         val list = if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " o " + names.last()
         return "No estoy seguro de qué necesitas. ¿Quieres ver $list? " +
-            "Dímelo con otras palabras, por ejemplo: \"${EXAMPLES.getValue(options.first())}\"."
+                "Dímelo con otras palabras, por ejemplo: \"${EXAMPLES.getValue(options.first())}\"."
     }
 
     private fun build(intent: AssistantIntent, e: Entities, t: String, confidence: Float): InterpretationResult {
@@ -100,25 +99,36 @@ class QueryParser(
             EXPIRING_SOON -> {
                 val p = e.periods.firstOrNull()?.period
                 val days = e.durationDays
-                    // El rango de la herramienta incluye el último día: restamos 1 al límite exclusivo.
                     ?: p?.let { (ChronoUnit.DAYS.between(now, it.toExclusive).toInt() - 1).coerceAtLeast(1) }
-                QueryParameters(days = days, limit = e.limit)
+                QueryParameters(days = days, limit = e.limit, brand = e.brand, category = e.category)
             }
-            EXPIRED, OUT_OF_STOCK, INVENTORY_VALUE -> QueryParameters(limit = e.limit)
-            LOW_STOCK -> QueryParameters(limit = e.limit, threshold = e.threshold)
+            EXPIRED, INVENTORY_VALUE -> QueryParameters(limit = e.limit, brand = e.brand, category = e.category)
+            OUT_OF_STOCK -> QueryParameters(limit = e.limit, brand = e.brand, category = e.category)
+            LOW_STOCK -> QueryParameters(limit = e.limit, threshold = e.threshold, brand = e.brand, category = e.category)
             RESTOCK_NEEDS, NO_MOVEMENT, LOW_ROTATION ->
                 QueryParameters(
                     days = rolling()?.days?.toInt(), limit = e.limit,
-                    threshold = if (intent == RESTOCK_NEEDS) e.threshold else null
+                    threshold = if (intent == RESTOCK_NEEDS) e.threshold else null,
+                    brand = e.brand, category = e.category
                 )
-            TOP_SELLING, LEAST_SELLING -> QueryParameters(limit = e.limit, period = rolling())
+            TOP_SELLING, LEAST_SELLING -> QueryParameters(limit = e.limit, period = rolling(), brand = e.brand, category = e.category)
             TICKET_PROMEDIO -> QueryParameters(period = rolling())
             SALES_TOTAL -> QueryParameters(period = rolling())
-            SHRINKAGE -> QueryParameters(period = rolling(), limit = e.limit)
+            SHRINKAGE -> QueryParameters(period = rolling(), limit = e.limit, brand = e.brand, category = e.category)
             SALES_COMPARE -> QueryParameters(
                 period = e.periods.getOrNull(0)?.period, comparePeriod = e.periods.getOrNull(1)?.period
             )
-            SEARCH_PRODUCT -> QueryParameters(productQuery = e.residual.joinToString(" ").ifBlank { null }, limit = e.limit)
+            SEARCH_PRODUCT -> QueryParameters(
+                productQuery = e.residual.joinToString(" ").ifBlank { null },
+                limit = e.limit,
+                brand = e.brand,
+                category = e.category
+            )
+            GROUP_BY_BRAND, GROUP_BY_CATEGORY -> QueryParameters(
+                limit = e.limit,
+                brand = e.brand,
+                category = e.category
+            )
             COBRANZA -> QueryParameters(productQuery = e.residual.joinToString(" ").ifBlank { null })
             STORE_SUMMARY, HELP, UNKNOWN -> QueryParameters()
         }
@@ -137,6 +147,8 @@ class QueryParser(
             INVENTORY_VALUE to "el valor de tu inventario",
             SEARCH_PRODUCT to "buscar un producto",
             RESTOCK_NEEDS to "qué productos conviene reabastecer",
+            GROUP_BY_BRAND to "los productos clasificados por marca",
+            GROUP_BY_CATEGORY to "los productos clasificados por tipo",
             EXPIRING_SOON to "los productos próximos a caducar",
             EXPIRED to "los productos ya caducados",
             TOP_SELLING to "los productos más vendidos",
@@ -155,6 +167,8 @@ class QueryParser(
             INVENTORY_VALUE to "cuánto tengo invertido en inventario",
             SEARCH_PRODUCT to "cuántas Coca Cola tengo",
             RESTOCK_NEEDS to "qué productos necesito comprar",
+            GROUP_BY_BRAND to "clasifica mis productos por marca",
+            GROUP_BY_CATEGORY to "clasifica mis productos por tipo",
             EXPIRING_SOON to "productos que caducan en 3 semanas",
             EXPIRED to "productos caducados",
             TOP_SELLING to "mis 5 productos más vendidos",

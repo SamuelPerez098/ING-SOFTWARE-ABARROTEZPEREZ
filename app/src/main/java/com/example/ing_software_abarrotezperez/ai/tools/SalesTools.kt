@@ -1,6 +1,7 @@
 package com.example.ing_software_abarrotezperez.ai.tools
 
 import com.example.ing_software_abarrotezperez.ai.config.AssistantConfig
+import com.example.ing_software_abarrotezperez.ai.interpreter.ProductClassifier
 import com.example.ing_software_abarrotezperez.ai.models.AssistantIntent
 import com.example.ing_software_abarrotezperez.ai.models.AssistantResponse
 import com.example.ing_software_abarrotezperez.ai.models.QueryParameters
@@ -45,11 +46,19 @@ class SalesTools(
         val intent = if (top) AssistantIntent.TOP_SELLING else AssistantIntent.LEAST_SELLING
         val per = Params.period(p.period, TimePeriod.lastDays(30, clock()))
         val n = Params.limit(p, 5)
-        val rows = repo.ventasPorProducto(per.from.toString(), per.toExclusive.toString(), n, top, excl)
-        if (rows.isEmpty()) return AssistantResponse(intent, "No hay ventas de productos registradas ${per.inLabel}.")
+        val hasFilter = p.brand != null || p.category != null
+        val rawRows = repo.ventasPorProducto(per.from.toString(), per.toExclusive.toString(), if (hasFilter) 200 else n, top, excl)
+        val rows = if (hasFilter) {
+            rawRows.filter { ProductClassifier.matchesFilter(it.nombre, p.brand, p.category) }.take(n)
+        } else rawRows
+        val tag = listOfNotNull(p.brand?.let { "de marca $it" }, p.category?.let { "en $it" })
+            .joinToString(" ")
+            .let { if (it.isNotEmpty()) " $it" else "" }
+
+        if (rows.isEmpty()) return AssistantResponse(intent, "No hay ventas de productos$tag registradas ${per.inLabel}.")
         val encabezado = when {
-            rows.size == 1 -> "Este es tu producto ${if (top) "más vendido" else "menos vendido"} ${per.inLabel}."
-            else -> "Estos son tus ${rows.size} productos ${if (top) "más vendidos" else "menos vendidos"} ${per.inLabel}."
+            rows.size == 1 -> "Este es tu producto$tag ${if (top) "más vendido" else "menos vendido"} ${per.inLabel}."
+            else -> "Estos son tus ${rows.size} productos$tag ${if (top) "más vendidos" else "menos vendidos"} ${per.inLabel}."
         }
         return AssistantResponse(
             intent,
