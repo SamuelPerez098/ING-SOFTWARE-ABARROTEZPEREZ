@@ -16,10 +16,13 @@ class Entities(
     val durationDays: Int?,
     val limit: Int?,
     val threshold: Int?,
-    val residual: List<String>
+    val residual: List<String>,
+    val brand: String? = null,
+    val category: String? = null
 )
 
 /** Extrae fechas, períodos, cantidades y umbrales de texto ya limpio ([TextNormalizer.clean]). */
+/** Extrae fechas, períodos, cantidades, marcas, categorías y umbrales de texto ya limpio ([TextNormalizer.clean]). */
 class EntityExtractor(private val clock: () -> LocalDate = { LocalDate.now() }) {
 
     fun extract(t: String): Entities {
@@ -30,12 +33,16 @@ class EntityExtractor(private val clock: () -> LocalDate = { LocalDate.now() }) 
         duration?.let { rest = rest.removeRange(it.second) }
         val thr = THRESHOLD.find(rest)
         thr?.let { rest = rest.removeRange(it.range) }
+        val brand = ProductClassifier.detectBrand(t)
+        val category = ProductClassifier.detectCategory(t)
         return Entities(
             periods = periods,
             durationDays = duration?.first,
             limit = findLimit(rest),
             threshold = thr?.groupValues?.get(1)?.toIntOrNull(),
-            residual = residual(rest)
+            residual = residual(rest, brand != null || category != null),
+            brand = brand,
+            category = category
         )
     }
 
@@ -48,7 +55,7 @@ class EntityExtractor(private val clock: () -> LocalDate = { LocalDate.now() }) 
             Regex("""\bayer\b""") to TimePeriod.yesterday(now),
             Regex("""\b(?:hoy|del dia|durante el dia)\b""") to TimePeriod.today(now),
             Regex("""\b(?:este ano|ano actual)\b""") to
-                TimePeriod(now.withDayOfYear(1), now.withDayOfYear(1).plusYears(1), "este año")
+                    TimePeriod(now.withDayOfYear(1), now.withDayOfYear(1).plusYears(1), "este año")
         )
         val hits = mutableListOf<PeriodHit>()
         for ((re, p) in defs) re.findAll(t).forEach { m ->
@@ -79,8 +86,14 @@ class EntityExtractor(private val clock: () -> LocalDate = { LocalDate.now() }) 
         return number(m.groupValues[1])?.takeIf { it in 1..50 }
     }
 
-    private fun residual(t: String): List<String> =
-        t.split(" ").filter { it.isNotEmpty() && it !in STOP && !NOISE.matches(it) && !it.all(Char::isDigit) }
+    private fun residual(t: String, hasBrandOrCategory: Boolean): List<String> =
+        t.split(" ").filter {
+            it.isNotEmpty() &&
+                    it !in STOP &&
+                    !NOISE.matches(it) &&
+                    !it.all(Char::isDigit) &&
+                    !(hasBrandOrCategory && ProductClassifier.isBrandOrCategoryWord(it))
+        }
 
     private fun number(s: String): Int? = s.toIntOrNull() ?: WORDS[s]
 
@@ -97,16 +110,17 @@ class EntityExtractor(private val clock: () -> LocalDate = { LocalDate.now() }) 
             "que", "cual", "cuales", "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "me",
             "en", "y", "o", "u", "a", "al", "por", "favor", "para", "con", "se", "lo", "es", "son", "esta", "estan", "si",
             "no", "tienda", "aun", "todavia", "ya", "saber", "producto", "productos", "inventario", "stock", "unidades",
-            "piezas", "algun", "alguna", "tenemos", "tienes", "tiene", "tienen", "tengo", "hay"
+            "piezas", "algun", "alguna", "tenemos", "tienes", "tiene", "tienen", "tengo", "hay", "marca", "marcas",
+            "tipo", "tipos", "categoria", "categorias"
         )
-        /** Palabras que expresan la consulta (no son parte de un nombre de producto). */
         val NOISE = Regex(
             "(?:vend\\w*|venta\\w*|caduc\\w*|caduq\\w*|venc\\w*|semana\\w*|mes|meses|dias?|hoy|ayer|anos?|pasad\\w*|" +
-                "anterior\\w*|ultim\\w*|proxim\\w*|siguiente\\w*|actual|mas|menos|mejor\\w*|peor\\w*|top|compar\\w*|" +
-                "total\\w*|cuant\\w*|dinero|merma\\w*|ganancia\\w*|ingres\\w*|corte|caja|valor|invert\\w*|comprar|surtir|" +
-                "necesito|quiero|muestra\\w*|dame|dime|mostrar|lista\\w*|quien\\w*|donde|como|cuando|poc[oa]s?|baj[oa]s?|" +
-                "agotad\\w*|existenc\\w*|rotacion|queda\\w*|busca\\w*|encuentra\\w*|precio\\w*|cuesta\\w*|todos?|todas?|" +
-                "este|estos|estas|durante|dentro|entre|desde|hasta|sobre|sin|segun|fueron|fue|cuales|ayuda\\w*|favor)"
+                    "anterior\\w*|ultim\\w*|proxim\\w*|siguiente\\w*|actual|mas|menos|mejor\\w*|peor\\w*|top|compar\\w*|" +
+                    "total\\w*|cuant\\w*|dinero|merma\\w*|ganancia\\w*|ingres\\w*|corte|caja|valor|invert\\w*|comprar|surtir|" +
+                    "necesito|quiero|muestra\\w*|dame|dime|mostrar|lista\\w*|quien\\w*|donde|como|cuando|poc[oa]s?|baj[oa]s?|" +
+                    "agotad\\w*|existenc\\w*|rotacion|queda\\w*|busca\\w*|encuentra\\w*|precio\\w*|cuesta\\w*|todos?|todas?|" +
+                    "este|estos|estas|durante|dentro|entre|desde|hasta|sobre|sin|segun|fueron|fue|cuales|ayuda\\w*|favor|" +
+                    "clasific\\w*|agrup\\w*|orden\\w*|separ\\w*|divid\\w*)"
         ).let { Regex("^" + it.pattern + "$") }
     }
 }

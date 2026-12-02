@@ -3,27 +3,19 @@ package com.example.ing_software_abarrotezperez.ai.interpreter
 import com.example.ing_software_abarrotezperez.ai.models.AssistantIntent
 import com.example.ing_software_abarrotezperez.ai.models.AssistantIntent.*
 
+
+enum class ClassificationStatus { NONE, WEAK, AMBIGUOUS, CONFIDENT }
+
 data class IntentCandidate(val intent: AssistantIntent, val score: Int)
 
-enum class ClassificationStatus {
-    /** Una intención clara. */
-    CONFIDENT,
-    /** Dos o más intenciones con puntaje parecido: conviene preguntar. */
-    AMBIGUOUS,
-    /** Solo señales débiles (p. ej. la palabra "inventario" sola). */
-    WEAK,
-    /** Ninguna señal. */
-    NONE
-}
-
-data class Classification(val candidates: List<IntentCandidate>, val status: ClassificationStatus) {
+data class Classification(
+    val candidates: List<IntentCandidate>,
+    val status: ClassificationStatus
+) {
     val top: IntentCandidate? get() = candidates.firstOrNull()
 }
 
-/**
- * Clasificador por puntaje. Cada intención tiene reglas con peso (sinónimos y expresiones coloquiales).
- * Trabaja sobre texto ya limpio (minúsculas, sin acentos ni signos), ver [TextNormalizer.clean].
- */
+
 class IntentClassifier {
 
     /** Suma [weight] si TODOS los patrones de [all] aparecen y NINGUNO de [none]. */
@@ -39,6 +31,14 @@ class IntentClassifier {
     private val salesWord = "venta\\w*|vend\\w*|ingres\\w*|gane|ganancia\\w*|ganado|factur\\w*"
 
     private val rules: List<Rule> = listOf(
+        // ── Clasificación por marca y tipo/categoría ──
+        rule(GROUP_BY_BRAND, 6, "marca\\w*"),
+        rule(
+            GROUP_BY_CATEGORY, 6,
+            "categoria\\w*|clasific\\w*|tipo\\w*|familia\\w*|linea\\w*|departamento\\w*|rubro\\w*|seccion\\w*|agrup\\w*",
+            none = listOf("marca\\w*")
+        ),
+
         // ── Caducidades ──
         rule(EXPIRING_SOON, 3, "caduc\\w*|caduq\\w*|venc\\w*|vencimiento\\w*|expir\\w*"),
         rule(EXPIRING_SOON, 2, forward),
@@ -74,7 +74,7 @@ class IntentClassifier {
 
         rule(LOW_STOCK, 5, "poc[oa]s?|baj[oa]s?|escas\\w*|minim\\w*|reducid\\w*", "existenc\\w*|stock|inventario|unidades|piezas"),
         rule(LOW_STOCK, 5, "por (?:acabar|agotar|terminar)\\w*|(?:se )?estan (?:acabando|agotando|terminando)|" +
-            "(?:casi|a punto de) (?:se )?(?:acab|agot|termin)\\w*|ya casi no"),
+                "(?:casi|a punto de) (?:se )?(?:acab|agot|termin)\\w*|ya casi no"),
         rule(LOW_STOCK, 5, "menos de \\d+", "unidades|piezas|existencias|stock"),
         rule(LOW_STOCK, 1, "existencias?|stock|inventario|unidades"),
 
@@ -87,7 +87,7 @@ class IntentClassifier {
 
         // ── Ventas ──
         rule(SALES_COMPARE, 6, "compar\\w*|versus|vs|contra|frente a|respecto a|en relacion con",
-            "venta\\w*|vend\\w*|ingres\\w*|gane|ganancia\\w*|semana|mes|ano|hoy|ayer"),
+            "venta\\w*|vend\\w*|ingres\\w*|gane|ganancia\\w*|ganado|factur\\w*|semana|mes|ano|hoy|ayer"),
         rule(LEAST_SELLING, 6, "menos (?:se )?vend\\w*|menos venta\\w*|menor(?:es)? venta\\w*|menor salida|peor(?:es)? (?:venta|vendido)\\w*"),
         rule(LEAST_SELLING, 6, "vend\\w* menos", none = listOf("cuanto|cuanta")),
         rule(LEAST_SELLING, 5, "(?:se )?vende(?:n)? poco"),
@@ -98,11 +98,10 @@ class IntentClassifier {
 
         // ── Búsqueda de producto ──
         rule(SEARCH_PRODUCT, 3, "busca\\w*|encuentra\\w*|precio\\w*|cuesta\\w*|cuantos|cuantas|hay de|tengo de|tienes|tienen|queda\\w*|" +
-            "existencias de|stock de|cuanto hay|donde esta|que tanto",
+                "existencias de|stock de|cuanto hay|donde esta|que tanto",
             none = listOf("venta\\w*|vend\\w*|caduc\\w*|venc\\w*|merma\\w*|ganancia\\w*")),
 
         // ── Ticket promedio ──
-        // "manda/imprime el ticket" es una acción, no una pregunta sobre la tienda.
         rule(TICKET_PROMEDIO, 6, "tickets?|tikets?|tiquets?",
             none = listOf("mand\\w*|envi\\w*|imprim\\w*|reimprim\\w*|gener\\w*")),
         rule(TICKET_PROMEDIO, 5, "venta promedio|promedio de (?:la )?venta\\w*|promedio por venta|promedio del ticket"),

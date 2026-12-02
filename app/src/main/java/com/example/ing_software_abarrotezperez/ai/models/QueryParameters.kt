@@ -10,5 +10,7 @@ data class QueryParameters(
     val period: TimePeriod? = null,
     val comparePeriod: TimePeriod? = null,
     val productQuery: String? = null,
-    val threshold: Int? = null
+    val threshold: Int? = null,
+    val brand: String? = null,
+    val category: String? = null
 )
