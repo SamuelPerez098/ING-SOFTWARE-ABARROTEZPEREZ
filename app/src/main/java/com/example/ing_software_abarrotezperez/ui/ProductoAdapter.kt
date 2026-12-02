@@ -163,8 +163,7 @@ class ProductoAdapter(
 
     // Función para refrescar la lista completa si es necesario
     fun actualizarDatos(nuevaLista: List<DatabaseHelper.Producto>) {
-        listaProductos.clear()
-        listaProductos.addAll(nuevaLista)
+        this.listaProductos = nuevaLista.toMutableList()
         notifyDataSetChanged()
     }
 }

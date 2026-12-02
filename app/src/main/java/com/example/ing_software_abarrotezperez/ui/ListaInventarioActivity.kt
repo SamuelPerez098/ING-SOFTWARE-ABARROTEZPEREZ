@@ -4,12 +4,12 @@ import android.content.Context
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import android.widget.ArrayAdapter
-import android.widget.Button
 import com.example.ing_software_abarrotezperez.R
 import com.example.ing_software_abarrotezperez.data.DatabaseHelper
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
@@ -23,7 +23,7 @@ class ListaInventarioActivity : AppCompatActivity() {
     private lateinit var adapter: ProductoAdapter
     private lateinit var dbHelper: DatabaseHelper
 
-    // Lista completa para poder filtrar sin perder datos
+    // Lista maestra intacta en memoria
     private var listaCompleta: MutableList<DatabaseHelper.Producto> = mutableListOf()
 
     private enum class CriterioOrden { RECIENTES, NOMBRE, PRECIO, STOCK }
@@ -39,20 +39,17 @@ class ListaInventarioActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_lista_inventario)
 
-        // 1. Inicializar DB y Vistas
         dbHelper = DatabaseHelper(this)
         rvInventario = findViewById(R.id.rvInventario)
         etBuscar = findViewById(R.id.etBuscar)
         rvInventario.layoutManager = LinearLayoutManager(this)
 
-        // 2. Lógica de Semilla (Cargar los 300 productos una sola vez)
         verificarYFecundarProductos()
 
-        // 3. Configurar el buscador interactivo
         etBuscar.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                filtrarLista(s.toString())
+                filtrarLista(s?.toString() ?: "")
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -81,21 +78,23 @@ class ListaInventarioActivity : AppCompatActivity() {
         aplicarOrden()
 
         if (!::adapter.isInitialized) {
-            adapter = ProductoAdapter(this, listaCompleta, dbHelper)
+            // Pasamos una COPIA (.toMutableList()) para que el adapter nunca vacíe listaCompleta
+            adapter = ProductoAdapter(this, listaCompleta.toMutableList(), dbHelper)
             rvInventario.adapter = adapter
-        } else {
-            // Aplicamos el filtro si hay algo escrito en el buscador
-            filtrarLista(etBuscar.text.toString())
         }
+
+        filtrarLista(etBuscar.text?.toString() ?: "")
     }
 
     private fun filtrarLista(textoBuscado: String) {
-        val listaFiltrada = if (textoBuscado.isEmpty()) {
-            listaCompleta
+        val query = textoBuscado.trim()
+        // Siempre creamos una lista nueva (.toMutableList()) para proteger listaCompleta
+        val listaFiltrada = if (query.isEmpty()) {
+            listaCompleta.toMutableList()
         } else {
             listaCompleta.filter { producto ->
-                producto.nombre.contains(textoBuscado, ignoreCase = true) ||
-                        producto.codigoBarras.contains(textoBuscado, ignoreCase = true)
+                producto.nombre.contains(query, ignoreCase = true) ||
+                        producto.codigoBarras.contains(query, ignoreCase = true)
             }.toMutableList()
         }
 
@@ -115,25 +114,32 @@ class ListaInventarioActivity : AppCompatActivity() {
             CriterioOrden.STOCK to "Stock"
         )
         val etiquetas = criterios.map { it.second }.toTypedArray()
-        autoOrden.setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, etiquetas))
+        val ordenAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, etiquetas)
+        autoOrden.setAdapter(ordenAdapter)
         autoOrden.setText("Más recientes", false)
+
+        // Asegura que siempre se muestren las 4 opciones al tocar el selector
+        autoOrden.setOnClickListener {
+            autoOrden.showDropDown()
+        }
 
         autoOrden.setOnItemClickListener { _, _, position, _ ->
             val criterio = criterios[position].first
-            if (criterio == criterioOrden) return@setOnItemClickListener
-            criterioOrden = criterio
-            descendente = when (criterio) {
-                CriterioOrden.RECIENTES, CriterioOrden.PRECIO, CriterioOrden.STOCK -> true
-                CriterioOrden.NOMBRE -> false
+            if (criterio != criterioOrden) {
+                criterioOrden = criterio
+                descendente = when (criterio) {
+                    CriterioOrden.RECIENTES, CriterioOrden.PRECIO, CriterioOrden.STOCK -> true
+                    CriterioOrden.NOMBRE -> false
+                }
             }
             aplicarOrden()
-            filtrarLista(etBuscar.text.toString())
+            filtrarLista(etBuscar.text?.toString() ?: "")
         }
 
         btnInvertir.setOnClickListener {
             descendente = !descendente
             aplicarOrden()
-            filtrarLista(etBuscar.text.toString())
+            filtrarLista(etBuscar.text?.toString() ?: "")
         }
     }
 
