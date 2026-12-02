@@ -21,6 +21,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -34,18 +35,40 @@ import com.example.ing_software_abarrotezperez.scanner.VigilanteLectores
 import com.example.ing_software_abarrotezperez.viewmodel.ScannerViewModel
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class VentaActivity : AppCompatActivity() {
 
-    private companion object {
+    internal companion object {
         const val PREFS_SCANNER = "scanner_prefs"
         const val CLAVE_MODO_VENTA = "modo_venta"
+
+        fun limpiarDigitosTelefono(raw: String): String =
+            raw.replace(Regex("[^\\d]"), "")
+
+        fun extraerTelefonoLocal(raw: String): String {
+            val digitos = limpiarDigitosTelefono(raw)
+            return when {
+                digitos.length == 13 && digitos.startsWith("521") -> digitos.substring(3)
+                digitos.length == 12 && digitos.startsWith("52") -> digitos.substring(2)
+                else -> digitos.take(10)
+            }
+        }
+
+        fun construirUrlWhatsApp(telefono: String, textoTicket: String): String? {
+            val limpio = limpiarDigitosTelefono(telefono)
+            if (limpio.length != 10) return null
+            val textoCodificado = URLEncoder.encode(textoTicket, "UTF-8").replace("+", "%20")
+            return "https://wa.me/52$limpio?text=$textoCodificado"
+        }
     }
 
     private lateinit var vm: ScannerViewModel
@@ -326,16 +349,19 @@ class VentaActivity : AppCompatActivity() {
         }
 
         val cambio = (recibidoCentavos - totalCentavos) / 100.0
-        val mensajeTicketListo = construirTextoTicket(total, recibido, cambio)
+        var mensajeTicketListo = construirTextoTicket(total, recibido, cambio)
 
         val ticketView = layoutInflater.inflate(R.layout.dialog_ticket, null)
-        val tvFechaHora      = ticketView.findViewById<TextView>(R.id.tvTicketFechaHora)
-        val llProductos      = ticketView.findViewById<LinearLayout>(R.id.llTicketProductos)
-        val tvTicketTotal    = ticketView.findViewById<TextView>(R.id.tvTicketTotal)
-        val tvTicketRecibido = ticketView.findViewById<TextView>(R.id.tvTicketRecibido)
-        val tvTicketCambio   = ticketView.findViewById<TextView>(R.id.tvTicketCambio)
-        val btnWhatsApp      = ticketView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnGenerarPdfWhatsApp)
+        val tvFechaHora          = ticketView.findViewById<TextView>(R.id.tvTicketFechaHora)
+        val llProductos          = ticketView.findViewById<LinearLayout>(R.id.llTicketProductos)
+        val tvTicketTotal        = ticketView.findViewById<TextView>(R.id.tvTicketTotal)
+        val tvTicketRecibido     = ticketView.findViewById<TextView>(R.id.tvTicketRecibido)
+        val tvTicketCambio       = ticketView.findViewById<TextView>(R.id.tvTicketCambio)
+        val btnWhatsApp          = ticketView.findViewById<MaterialButton>(R.id.btnGenerarPdfWhatsApp)
+        val tilClientesTicket    = ticketView.findViewById<TextInputLayout>(R.id.tilClientesTicket)
         val autoCompleteClientes = ticketView.findViewById<MaterialAutoCompleteTextView>(R.id.spinnerClientesTicket)
+        val tilTelefonoTicket    = ticketView.findViewById<TextInputLayout>(R.id.tilTelefonoTicket)
+        val etTelefonoTicket     = ticketView.findViewById<TextInputEditText>(R.id.etTelefonoTicket)
 
         val sdf = SimpleDateFormat("dd/MM/yyyy   HH:mm", Locale.getDefault())
         tvFechaHora.text = "Fecha: ${sdf.format(Date())}"
@@ -359,36 +385,66 @@ class VentaActivity : AppCompatActivity() {
         tvTicketRecibido.text = "RECIBIDO: ${String.format(Locale.US, "$%.2f", recibido)}"
         tvTicketCambio.text   = "CAMBIO: ${String.format(Locale.US, "$%.2f", cambio)}"
 
-        // --- SELECTOR DE CLIENTES (desplegable de Material) ---
-        val listaClientes = vm.db.getAllClientes()
-        var clienteElegido: DatabaseHelper.Cliente? = null
+        etTelefonoTicket.doAfterTextChanged {
+            tilTelefonoTicket.error = null
+            tilTelefonoTicket.helperText = null
+        }
 
+        // --- OPCIÓN 1: SELECTOR DE CLIENTE REGISTRADO (rellena el teléfono automáticamente) ---
+        val listaClientes = vm.db.getAllClientes()
         if (listaClientes.isEmpty()) {
             autoCompleteClientes.setText("Sin clientes registrados", false)
             autoCompleteClientes.isEnabled = false
+            tilClientesTicket.isEnabled = false
         } else {
-            val nombres = listaClientes.map { it.nombre }.toTypedArray()
-            val adapterAuto = ArrayAdapter(this, android.R.layout.simple_list_item_1, nombres)
+            val opciones = listOf("Número directo (sin cliente)") + listaClientes.map { cliente ->
+                val tel = cliente.telefono.trim()
+                if (tel.isNotEmpty()) "${cliente.nombre} · $tel" else "${cliente.nombre} (sin teléfono)"
+            }
+            val adapterAuto = ArrayAdapter(this, android.R.layout.simple_list_item_1, opciones)
             autoCompleteClientes.setAdapter(adapterAuto)
             autoCompleteClientes.setOnItemClickListener { _, _, position, _ ->
-                clienteElegido = listaClientes[position]
+                if (position == 0) {
+                    etTelefonoTicket.setText("")
+                    tilTelefonoTicket.error = null
+                    tilTelefonoTicket.helperText = null
+                    return@setOnItemClickListener
+                }
+                val cliente = listaClientes[position - 1]
+                val telefonoLocal = extraerTelefonoLocal(cliente.telefono)
+                etTelefonoTicket.setText(telefonoLocal)
+                etTelefonoTicket.setSelection(telefonoLocal.length)
+                tilTelefonoTicket.error = null
+                tilTelefonoTicket.helperText = when {
+                    telefonoLocal.isEmpty() -> "${cliente.nombre} no tiene teléfono guardado; ingrésalo aquí."
+                    telefonoLocal.length < 10 -> "Completa a 10 dígitos para enviar por WhatsApp."
+                    else -> null
+                }
             }
         }
 
         btnWhatsApp.isEnabled = false
+        btnWhatsApp.alpha = 0.45f
 
         btnWhatsApp.setOnClickListener {
-            val cliente = clienteElegido
-            if (cliente != null) {
-                if (cliente.telefono.isNotEmpty()) {
-                    enviarTicketPorWhatsAppTexto(cliente.telefono, mensajeTicketListo)
+            val telefonoIngresado = etTelefonoTicket.text?.toString().orEmpty()
+            val telefonoLimpio = limpiarDigitosTelefono(telefonoIngresado)
+            if (telefonoLimpio.length != 10) {
+                tilTelefonoTicket.error = if (telefonoLimpio.isEmpty()) {
+                    "Ingresa un número de 10 dígitos"
                 } else {
-                    Aviso.advertencia(this, "Sin teléfono", "${cliente.nombre}. Ingresa uno para el ticket.")
-                    solicitarNumeroParaTicket(mensajeTicketListo)
+                    "Debe tener 10 dígitos (${telefonoLimpio.length}/10)"
                 }
-            } else {
-                solicitarNumeroParaTicket(mensajeTicketListo)
+                etTelefonoTicket.requestFocus()
+                Aviso.advertencia(
+                    this,
+                    "Número inválido",
+                    "Ingresa un número de WhatsApp de 10 dígitos."
+                )
+                return@setOnClickListener
             }
+            tilTelefonoTicket.error = null
+            enviarTicketPorWhatsAppTexto(telefonoLimpio, mensajeTicketListo)
         }
 
         val dialog = MaterialAlertDialogBuilder(this)
@@ -406,8 +462,11 @@ class VentaActivity : AppCompatActivity() {
 
         btnConfirmar.setOnClickListener {
             btnConfirmar.isEnabled = false
-            if (ejecutarVenta()) {
+            val idVenta = ejecutarVenta()
+            if (idVenta > 0) {
+                mensajeTicketListo = mensajeTicketListo.replace("#VENTA", "#$idVenta")
                 btnWhatsApp.isEnabled = true
+                btnWhatsApp.alpha = 1f
                 btnWhatsApp.text = "Enviar por WhatsApp"
                 btnFiado.visibility = View.GONE
                 btnCancelar.text = "Cerrar"
@@ -417,8 +476,8 @@ class VentaActivity : AppCompatActivity() {
         }
     }
 
-    private fun ejecutarVenta(): Boolean {
-        if (registrandoVenta) return false
+    private fun ejecutarVenta(): Long {
+        if (registrandoVenta) return -1L
         registrandoVenta = true
         val idVenta = vm.db.registrarVenta(itemsVenta)
         registrandoVenta = false
@@ -429,13 +488,13 @@ class VentaActivity : AppCompatActivity() {
             etRecibido.text.clear()
             adapter.notifyDataSetChanged()
             actualizarTotal()
-            true
+            idVenta
         } else if (idVenta == -2L) {
             Aviso.error(this, "Sin stock suficiente", "No hay existencias para completar la venta. Revisa el inventario.")
-            false
+            idVenta
         } else {
             Aviso.error(this, "No se registró la venta", "Intenta de nuevo.")
-            false
+            idVenta
         }
     }
 
@@ -528,40 +587,8 @@ class VentaActivity : AppCompatActivity() {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  PDF / WHATSAPP
+    //  WHATSAPP
     // ─────────────────────────────────────────────────────────────────────────
-
-    // Prueba de si funciona con wasap
-
-
-    //-----------------------------------------------------------------------------------------------------------------------------------------------------------
-    private fun solicitarNumeroParaTicket(mensajeTicket: String) {
-        val campoTelefono = EditText(this).apply {
-            hint = "Ej. 9511234567"
-            inputType = android.text.InputType.TYPE_CLASS_PHONE
-        }
-        val contenedorDialogo = FrameLayout(this)
-        val margen = (16 * resources.displayMetrics.density).toInt()
-        contenedorDialogo.setPadding(margen, margen, margen, margen)
-        contenedorDialogo.addView(campoTelefono)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Enviar Ticket por WhatsApp")
-            .setMessage("Ingresa el número celular de 10 dígitos:")
-            .setView(contenedorDialogo)
-            .setPositiveButton("Enviar") { _, _ ->
-                val telefonoIngresado = campoTelefono.text.toString().trim()
-                if (telefonoIngresado.isEmpty()) {
-                    Aviso.advertencia(this, "Falta el número", "Escribe el celular de 10 dígitos.")
-                } else {
-                    enviarTicketPorWhatsAppTexto(telefonoIngresado, mensajeTicket)
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-
 
     private fun construirTextoTicket(totalVenta: Double, recibidoVenta: Double, cambioVenta: Double): String {
         val fechaHoraActual = SimpleDateFormat("dd/MM/yyyy   'Hora:' HH:mm", Locale.getDefault()).format(Date())
@@ -615,29 +642,25 @@ Vuelva pronto a Abarrotes Pérez.
 """.trimIndent()
     }
 
-
     private fun enviarTicketPorWhatsAppTexto(telefono10Digitos: String, textoTicket: String) {
-        val telefonoLimpio = telefono10Digitos.replace(Regex("[^\\d]"), "")
-
-        if (telefonoLimpio.length != 10) {
-            Aviso.error(this, "Número inválido", "Recibidos ${telefonoLimpio.length} dígitos; se necesitan 10.")
+        val urlWhatsApp = construirUrlWhatsApp(telefono10Digitos, textoTicket)
+        if (urlWhatsApp == null) {
+            val recibidos = limpiarDigitosTelefono(telefono10Digitos).length
+            Aviso.error(this, "Número inválido", "Recibidos $recibidos dígitos; se necesitan 10.")
             return
         }
 
         try {
-            val numeroConCodigo = "52$telefonoLimpio"
-            val textoCodificado = java.net.URLEncoder.encode(textoTicket, "UTF-8")
-            val uri = android.net.Uri.parse("https://api.whatsapp.com/send?phone=$numeroConCodigo&text=$textoCodificado")
-            val intent = Intent(Intent.ACTION_VIEW, uri)
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlWhatsApp))
 
             try {
                 intent.setPackage("com.whatsapp")
                 startActivity(intent)
-            } catch (e1: android.content.ActivityNotFoundException) {
+            } catch (_: android.content.ActivityNotFoundException) {
                 try {
                     intent.setPackage("com.whatsapp.w4b")
                     startActivity(intent)
-                } catch (e2: android.content.ActivityNotFoundException) {
+                } catch (_: android.content.ActivityNotFoundException) {
                     intent.setPackage(null)
                     startActivity(intent)
                 }
@@ -647,9 +670,6 @@ Vuelva pronto a Abarrotes Pérez.
             Aviso.error(this, "No se abrió WhatsApp", "Revisa que WhatsApp esté instalado.")
         }
     }
-
-
-    //-----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
     // ─────────────────────────────────────────────────────────────────────────

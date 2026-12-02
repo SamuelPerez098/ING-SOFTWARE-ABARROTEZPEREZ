@@ -13,7 +13,7 @@ class DatabaseHelper(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "tienda.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 5
 
         const val TABLE_PRODUCTO       = "producto"
         const val TABLE_LOTE           = "lote"
@@ -128,6 +128,7 @@ class DatabaseHelper(context: Context) :
                 id_cliente       INTEGER,
                 id_venta         INTEGER,
                 saldo_pendiente  REAL,
+                descripcion      TEXT,
                 FOREIGN KEY (id_cliente) REFERENCES cliente(id_cliente),
                 FOREIGN KEY (id_venta)   REFERENCES venta(id_venta)
             )
@@ -156,19 +157,40 @@ class DatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS pago_fiado")
-        db.execSQL("DROP TABLE IF EXISTS fiado")
-        db.execSQL("DROP TABLE IF EXISTS detalle_venta")
-        db.execSQL("DROP TABLE IF EXISTS venta")
-        db.execSQL("DROP TABLE IF EXISTS detalle_compra")
-        db.execSQL("DROP TABLE IF EXISTS compra")
-        db.execSQL("DROP TABLE IF EXISTS proveedor_digital")
-        db.execSQL("DROP TABLE IF EXISTS proveedor_fisico")
-        db.execSQL("DROP TABLE IF EXISTS lote")
-        db.execSQL("DROP TABLE IF EXISTS merma")
-        db.execSQL("DROP TABLE IF EXISTS producto")
-        db.execSQL("DROP TABLE IF EXISTS cliente")
-        onCreate(db)
+        if (oldVersion < 4) {
+            db.execSQL("DROP TABLE IF EXISTS pago_fiado")
+            db.execSQL("DROP TABLE IF EXISTS fiado")
+            db.execSQL("DROP TABLE IF EXISTS detalle_venta")
+            db.execSQL("DROP TABLE IF EXISTS venta")
+            db.execSQL("DROP TABLE IF EXISTS detalle_compra")
+            db.execSQL("DROP TABLE IF EXISTS compra")
+            db.execSQL("DROP TABLE IF EXISTS proveedor_digital")
+            db.execSQL("DROP TABLE IF EXISTS proveedor_fisico")
+            db.execSQL("DROP TABLE IF EXISTS lote")
+            db.execSQL("DROP TABLE IF EXISTS merma")
+            db.execSQL("DROP TABLE IF EXISTS producto")
+            db.execSQL("DROP TABLE IF EXISTS cliente")
+            onCreate(db)
+            return
+        }
+        if (oldVersion < 5) {
+            if (!columnaExiste(db, TABLE_FIADO, "descripcion")) {
+                db.execSQL("ALTER TABLE $TABLE_FIADO ADD COLUMN descripcion TEXT")
+            }
+        }
+    }
+
+    private fun columnaExiste(db: SQLiteDatabase, tabla: String, columna: String): Boolean {
+        db.rawQuery("PRAGMA table_info($tabla)", null).use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            if (nameIdx == -1) return false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIdx).equals(columna, ignoreCase = true)) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     override fun onOpen(db: SQLiteDatabase) {
@@ -602,7 +624,9 @@ class DatabaseHelper(context: Context) :
         val idFiado: Int = 0,
         val idCliente: Int = 0,
         val idVenta: Int = 0,
-        val saldoPendiente: Double = 0.0
+        val saldoPendiente: Double = 0.0,
+        val descripcion: String = "",
+        val fecha: String = ""
     )
 
     data class PagoFiado(
@@ -666,25 +690,44 @@ class DatabaseHelper(context: Context) :
 
     fun getFiadosActivosPorCliente(idCliente: Int): List<Fiado> {
         val lista = mutableListOf<Fiado>()
-        readableDatabase.query(
-            TABLE_FIADO, null,
-            "id_cliente = ? AND saldo_pendiente > 0",
-            arrayOf(idCliente.toString()),
-            null, null, null
-        ).use {
+        val query = """
+            SELECT f.id_fiado,
+                   f.id_cliente,
+                   f.id_venta,
+                   f.saldo_pendiente,
+                   COALESCE(
+                       NULLIF(TRIM(f.descripcion), ''),
+                       (SELECT GROUP_CONCAT(
+                                   CASE WHEN dv.cantidad > 1 THEN dv.cantidad || 'x ' || p.nombre
+                                        ELSE p.nombre
+                                   END, ', ')
+                        FROM $TABLE_DETALLE_VENTA dv
+                        JOIN $TABLE_PRODUCTO p ON p.id_producto = dv.id_producto
+                        WHERE dv.id_venta = f.id_venta),
+                       ''
+                   ) AS descripcion,
+                   COALESCE(v.fecha, '') AS fecha
+            FROM $TABLE_FIADO f
+            LEFT JOIN $TABLE_VENTA v ON v.id_venta = f.id_venta
+            WHERE f.id_cliente = ? AND f.saldo_pendiente > 0
+            ORDER BY f.id_fiado ASC
+        """.trimIndent()
+        readableDatabase.rawQuery(query, arrayOf(idCliente.toString())).use {
             while (it.moveToNext()) {
                 lista.add(Fiado(
                     idFiado        = it.getInt(it.getColumnIndexOrThrow("id_fiado")),
                     idCliente      = it.getInt(it.getColumnIndexOrThrow("id_cliente")),
                     idVenta        = it.getInt(it.getColumnIndexOrThrow("id_venta")),
-                    saldoPendiente = it.getDouble(it.getColumnIndexOrThrow("saldo_pendiente"))
+                    saldoPendiente = it.getDouble(it.getColumnIndexOrThrow("saldo_pendiente")),
+                    descripcion    = it.getString(it.getColumnIndexOrThrow("descripcion")) ?: "",
+                    fecha          = it.getString(it.getColumnIndexOrThrow("fecha")) ?: ""
                 ))
             }
         }
         return lista
     }
 
-    fun registrarFiado(idCliente: Int, monto: Double): Boolean {
+    fun registrarFiado(idCliente: Int, monto: Double, descripcion: String = ""): Boolean {
         val db = writableDatabase
         db.beginTransaction()
         return try {
@@ -697,6 +740,7 @@ class DatabaseHelper(context: Context) :
                 put("id_cliente",      idCliente)
                 put("id_venta",        idVenta)
                 put("saldo_pendiente", monto)
+                put("descripcion",     descripcion.trim())
             }
             db.insert(TABLE_FIADO, null, cvFiado)
             db.setTransactionSuccessful()

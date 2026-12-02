@@ -19,6 +19,7 @@ import com.google.android.material.textfield.TextInputLayout
 class DetalleFiadoActivity : AppCompatActivity() {
 
     private lateinit var db: DatabaseHelper
+    private lateinit var deudaAdapter: DeudaAdapter
     private var idCliente: Int = -1
     private var nombreCliente: String = ""
 
@@ -43,6 +44,8 @@ class DetalleFiadoActivity : AppCompatActivity() {
 
         val layoutManager = LinearLayoutManager(this)
         rvFiados.layoutManager = layoutManager
+        deudaAdapter = DeudaAdapter(emptyList())
+        rvFiados.adapter = deudaAdapter
 
         cargarDetalle(tvSaldoTotal, rvFiados, tvSinDeudas)
 
@@ -62,6 +65,7 @@ class DetalleFiadoActivity : AppCompatActivity() {
         val fiados = db.getFiadosActivosPorCliente(idCliente)
 
         if (fiados.isEmpty()) {
+            deudaAdapter.actualizar(emptyList())
             rvFiados.visibility = View.GONE
             if (tvSinDeudas.visibility != View.VISIBLE) {
                 Motion.fadeInUp(tvSinDeudas, 6f * tvSinDeudas.resources.displayMetrics.density)
@@ -69,20 +73,7 @@ class DetalleFiadoActivity : AppCompatActivity() {
         } else {
             rvFiados.visibility = View.VISIBLE
             if (tvSinDeudas.visibility == View.VISIBLE) Motion.fadeOut(tvSinDeudas)
-
-            rvFiados.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-                override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-                    val view = LayoutInflater.from(parent.context)
-                        .inflate(R.layout.item_deuda, parent, false)
-                    return object : RecyclerView.ViewHolder(view) {}
-                }
-                override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-                    val fiado = fiados[position]
-                    holder.itemView.findViewById<TextView>(R.id.tvDeudaTitulo).text = "Deuda #${position + 1}"
-                    holder.itemView.findViewById<TextView>(R.id.tvDeudaMonto).text = "$${"%.2f".format(fiado.saldoPendiente)}"
-                }
-                override fun getItemCount() = fiados.size
-            }
+            deudaAdapter.actualizar(fiados)
         }
     }
 
@@ -119,7 +110,7 @@ class DetalleFiadoActivity : AppCompatActivity() {
 
             registrando = true
             btnGuardar.isEnabled = false
-            val ok = db.registrarFiado(idCliente, monto)
+            val ok = db.registrarFiado(idCliente, monto, desc)
             registrando = false
             if (ok) {
                 Aviso.exito(this, "Deuda registrada", "$desc · ${"$%.2f".format(monto)}")

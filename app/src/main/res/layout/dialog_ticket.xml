@@ -99,23 +99,51 @@
         </ScrollView>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Selector de cliente para WhatsApp -->
+    <!-- Opción 1: Elegir cliente registrado (opcional, rellena el teléfono) -->
     <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/tilClientesTicket"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:hint="Enviar ticket a"
+        android:layout_marginTop="14dp"
+        android:hint="Cliente registrado (opcional)"
         app:boxCornerRadiusBottomEnd="12dp"
         app:boxCornerRadiusBottomStart="12dp"
         app:boxCornerRadiusTopEnd="12dp"
-        app:boxCornerRadiusTopStart="12dp"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu">
+        app:boxCornerRadiusTopStart="12dp">
 
         <com.google.android.material.textfield.MaterialAutoCompleteTextView
             android:id="@+id/spinnerClientesTicket"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="none" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <!-- Opción 2: Número rápido de WhatsApp (10 dígitos, sin guardar cliente) -->
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/tilTelefonoTicket"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:hint="WhatsApp (10 dígitos)"
+        app:boxCornerRadiusBottomEnd="12dp"
+        app:boxCornerRadiusBottomStart="12dp"
+        app:boxCornerRadiusTopEnd="12dp"
+        app:boxCornerRadiusTopStart="12dp"
+        app:counterEnabled="true"
+        app:counterMaxLength="10"
+        app:endIconMode="clear_text"
+        app:prefixText="+52 ">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/etTelefonoTicket"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:digits="0123456789"
+            android:imeOptions="actionDone"
+            android:inputType="phone"
+            android:maxLength="10" />
     </com.google.android.material.textfield.TextInputLayout>
 
     <!-- Botón de WhatsApp -->

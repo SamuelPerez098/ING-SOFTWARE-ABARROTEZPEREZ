@@ -53,6 +53,7 @@ class InventarioActivity : AppCompatActivity() {
     private lateinit var btnCamaraScanner: ImageView
 
     private var codigoActual: String = ""
+    private var cargandoCampos: Boolean = false
 
     // Resultado del escáner por cámara → misma lógica que el lector físico (suma 1 al stock)
     private val lanzadorCamara =
@@ -135,6 +136,7 @@ class InventarioActivity : AppCompatActivity() {
                 // No perecedero: se oculta la caducidad y el stock ocupa todo el ancho
                 mostrarCaducidad(false)
                 etCaducidad.setText("")
+                etCaducidad.error = null
             } else {
                 // Perecedero: aparece la caducidad junto al stock
                 mostrarCaducidad(true)
@@ -158,7 +160,7 @@ class InventarioActivity : AppCompatActivity() {
     // ── Precios: lectura segura y ganancia en vivo ──────────────────────────
     /** Lee un precio aceptando punto o coma decimal. Devuelve null si está vacío o es inválido. */
     private fun leerPrecio(campo: EditText): Double? =
-        campo.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        ProductoValidator.parsearPrecio(campo.text?.toString())
 
     private fun configurarMargen() {
         val watcher = object : TextWatcher {
@@ -263,11 +265,15 @@ class InventarioActivity : AppCompatActivity() {
                     if (cleanString.length == 2 && !formattedDate.endsWith("/")) formattedDate += "/"
                     else if (cleanString.length == 4 && !formattedDate.endsWith("/")) formattedDate += "/"
                 }
+                if (formattedDate.length == 8) {
+                    isValidDate = ProductoValidator.validarFechaCaducidad(formattedDate) is
+                        ProductoValidator.ResultadoFecha.Valida
+                }
                 etCaducidad.setText(formattedDate)
                 etCaducidad.setSelection(formattedDate.length)
                 if (!isValidDate) {
                     etCaducidad.setTextColor(Color.RED)
-                    if (formattedDate.length == 8) vibrarError()
+                    if (formattedDate.length == 8 && !cargandoCampos && !isDeleting) vibrarError()
                 } else etCaducidad.setTextColor(Color.parseColor("#2B1B14"))
                 isUpdating = false
             }
@@ -303,29 +309,34 @@ class InventarioActivity : AppCompatActivity() {
 
         val existente = vm.db.getProductoPorCodigo(codigo)
         if (existente != null) {
+            cargandoCampos = true
+            try {
+                limpiarErrores()
+                // Si es edición, mantenemos el stock. Si es escaneo, sumamos 1.
+                val stockAMostrar = if (esSoloEdicion) existente.stock else existente.stock + 1
+                etStock.setText(stockAMostrar.toString())
 
-            // Si es edición, mantenemos el stock. Si es escaneo, sumamos 1.
-            val stockAMostrar = if (esSoloEdicion) existente.stock else existente.stock + 1
-            etStock.setText(stockAMostrar.toString())
+                actvNombre.setText(existente.nombre)
+                etDescripcion.setText(existente.descripcion)
+                etPrecioVenta.setText(existente.precioVenta.toString())
+                etPrecioCompra.setText(existente.precioCompra.toString())
 
-            actvNombre.setText(existente.nombre)
-            etDescripcion.setText(existente.descripcion)
-            etPrecioVenta.setText(existente.precioVenta.toString())
-            etPrecioCompra.setText(existente.precioCompra.toString())
+                if (existente.fechaCaducidad.isNullOrEmpty()) {
+                    rgTipo.check(R.id.rbNoPerecedero)
+                } else {
+                    rgTipo.check(R.id.rbPerecedero)
+                    etCaducidad.setText(existente.fechaCaducidad)
+                }
 
-            if (existente.fechaCaducidad.isNullOrEmpty()) {
-                rgTipo.check(R.id.rbNoPerecedero)
-            } else {
-                rgTipo.check(R.id.rbPerecedero)
-                etCaducidad.setText(existente.fechaCaducidad)
-            }
+                habilitarCamposModoNuevo(false)
 
-            habilitarCamposModoNuevo(false)
-
-            if (esSoloEdicion) {
-                Aviso.info(this, "Editando producto", existente.nombre)
-            } else {
-                Aviso.info(this, "Producto encontrado", "${existente.nombre} · stock $stockAMostrar")
+                if (esSoloEdicion) {
+                    Aviso.info(this, "Editando producto", existente.nombre)
+                } else {
+                    Aviso.info(this, "Producto encontrado", "${existente.nombre} · stock $stockAMostrar")
+                }
+            } finally {
+                cargandoCampos = false
             }
         } else {
             limpiarSoloCampos()
@@ -336,46 +347,37 @@ class InventarioActivity : AppCompatActivity() {
     }
 
     private fun guardarProducto() {
-        if (codigoActual.isEmpty()) {
-            Aviso.advertencia(this, "Falta el código", "Escanea el producto antes de guardar.")
+        limpiarErrores()
+
+        val esPerecedero = when (rgTipo.checkedRadioButtonId) {
+            R.id.rbPerecedero -> true
+            R.id.rbNoPerecedero -> false
+            else -> null
+        }
+
+        val error = ProductoValidator.validarFormularioProducto(
+            codigo = codigoActual,
+            esPerecedero = esPerecedero,
+            nombre = actvNombre.text?.toString(),
+            stockTexto = etStock.text?.toString(),
+            caducidadTexto = etCaducidad.text?.toString(),
+            precioCompraTexto = etPrecioCompra.text?.toString(),
+            precioVentaTexto = etPrecioVenta.text?.toString()
+        )
+
+        if (error != null) {
+            mostrarErrorValidacion(error)
             return
         }
+
         val nombre = actvNombre.text.toString().trim()
-        if (nombre.isEmpty()) { actvNombre.error = "Nombre requerido"; return }
-
-        val precioV = leerPrecio(etPrecioVenta) ?: 0.0
-        if (precioV <= 0) { etPrecioVenta.error = "Precio inválido"; return }
-
-        val precioC = leerPrecio(etPrecioCompra) ?: 0.0
-        if (precioC <= 0) { etPrecioCompra.error = "Precio de compra requerido"; return }
-
-        if (precioC >= precioV) {
-            Aviso.advertencia(this, "Precios inválidos", "Compra ${"$%.2f".format(precioC)} · Venta ${"$%.2f".format(precioV)}")
-            etPrecioCompra.error = "Revisa los precios"
-            vibrarError()
-            return
-        }
-
-        val esPerecedero = rgTipo.checkedRadioButtonId == R.id.rbPerecedero
-        var caducidad: String? = null
-        var stockGuardar = etStock.text.toString().toIntOrNull() ?: 0
-
-        if (stockGuardar < 0) { etStock.error = "Stock inválido"; return }
-
-        if (esPerecedero) {
-            val textoCaducidad = etCaducidad.text.toString().trim()
-            if (textoCaducidad.length != 8 || etCaducidad.currentTextColor == Color.RED) {
-                Aviso.advertencia(this, "Falta la caducidad", "Completa la fecha DDMMAAAA.")
-                vibrarError()
-                return
-            }
-            caducidad = textoCaducidad
-        } else {
-            caducidad = null
-        }
+        val precioV = leerPrecio(etPrecioVenta)!!
+        val precioC = leerPrecio(etPrecioCompra)!!
+        val stockGuardar = etStock.text.toString().trim().toInt()
+        val caducidad = if (esPerecedero == true) etCaducidad.text.toString().trim() else null
 
         val producto = DatabaseHelper.Producto(
-            codigoBarras   = codigoActual,
+            codigoBarras   = codigoActual.trim(),
             nombre         = nombre,
             descripcion    = etDescripcion.text.toString().trim(),
             precioVenta    = precioV,
@@ -388,7 +390,35 @@ class InventarioActivity : AppCompatActivity() {
             Aviso.exito(this, "Producto guardado", nombre)
             configurarSugerenciasNombres()
             limpiarFormulario()
+        } else {
+            Aviso.error(this, "Error al guardar", "No se pudo actualizar el producto.")
         }
+    }
+
+    private fun mostrarErrorValidacion(error: ProductoValidator.ErrorValidacion) {
+        val campoView: EditText? = when (error.campo) {
+            ProductoValidator.Campo.NOMBRE -> actvNombre
+            ProductoValidator.Campo.STOCK -> etStock
+            ProductoValidator.Campo.CADUCIDAD -> etCaducidad
+            ProductoValidator.Campo.PRECIO_COMPRA -> etPrecioCompra
+            ProductoValidator.Campo.PRECIO_VENTA -> etPrecioVenta
+            ProductoValidator.Campo.CODIGO,
+            ProductoValidator.Campo.TIPO -> null
+        }
+        campoView?.let {
+            it.error = error.errorCampo
+            it.requestFocus()
+        }
+        Aviso.advertencia(this, error.titulo, error.detalle)
+        vibrarError()
+    }
+
+    private fun limpiarErrores() {
+        actvNombre.error = null
+        etStock.error = null
+        etCaducidad.error = null
+        etPrecioCompra.error = null
+        etPrecioVenta.error = null
     }
 
     private fun limpiarFormulario() {
@@ -400,13 +430,19 @@ class InventarioActivity : AppCompatActivity() {
     }
 
     private fun limpiarSoloCampos() {
-        etStock.setText("")
-        actvNombre.setText("")
-        etDescripcion.setText("")
-        etPrecioVenta.setText("")
-        etPrecioCompra.setText("")
-        etCaducidad.setText("")
-        rgTipo.check(R.id.rbPerecedero)
+        cargandoCampos = true
+        try {
+            limpiarErrores()
+            etStock.setText("")
+            actvNombre.setText("")
+            etDescripcion.setText("")
+            etPrecioVenta.setText("")
+            etPrecioCompra.setText("")
+            etCaducidad.setText("")
+            rgTipo.check(R.id.rbPerecedero)
+        } finally {
+            cargandoCampos = false
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
