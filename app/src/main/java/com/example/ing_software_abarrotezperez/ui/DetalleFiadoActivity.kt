@@ -78,6 +78,16 @@ class DetalleFiadoActivity : AppCompatActivity() {
     }
 
     private fun mostrarDialogoNuevoFiado(tvSaldoTotal: TextView, rvFiados: RecyclerView, tvSinDeudas: TextView) {
+        val saldoPendiente = db.getSaldoPendienteCliente(idCliente)
+        if (saldoPendiente >= 500.0) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Límite de crédito alcanzado")
+                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                .setPositiveButton("Aceptar", null)
+                .show()
+            return
+        }
+
         val dialogView  = LayoutInflater.from(this).inflate(R.layout.dialog_nuevo_fiado, null)
         val etDesc      = dialogView.findViewById<TextInputEditText>(R.id.etDescripcion)
         val etMonto     = dialogView.findViewById<TextInputEditText>(R.id.etMonto)
@@ -105,6 +115,16 @@ class DetalleFiadoActivity : AppCompatActivity() {
             if (desc.isEmpty() || monto == null || monto <= 0) {
                 tvError.text = "Por favor completa todos los campos"
                 Motion.fadeErrorIn(tvError)
+                return@setOnClickListener
+            }
+
+            val saldoActual = db.getSaldoPendienteCliente(idCliente)
+            if (saldoActual >= 500.0 || (saldoActual + monto) > 500.0) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Límite de crédito alcanzado")
+                    .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                    .setPositiveButton("Aceptar", null)
+                    .show()
                 return@setOnClickListener
             }
 

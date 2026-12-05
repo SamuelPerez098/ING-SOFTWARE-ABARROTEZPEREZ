@@ -5,8 +5,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import com.example.ing_software_abarrotezperez.ui.ProductoValidator
 
 class DatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -195,7 +197,12 @@ class DatabaseHelper(context: Context) :
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
-        if (!db.isReadOnly) db.execSQL("PRAGMA foreign_keys = ON;")
+        if (!db.isReadOnly) {
+            db.execSQL("PRAGMA foreign_keys = ON;")
+            if (!columnaExiste(db, TABLE_DETALLE_VENTA, "cantidad_devuelta")) {
+                db.execSQL("ALTER TABLE $TABLE_DETALLE_VENTA ADD COLUMN cantidad_devuelta INTEGER DEFAULT 0")
+            }
+        }
     }
 
     // ─────────────────────────────────────────────
@@ -455,57 +462,109 @@ class DatabaseHelper(context: Context) :
 
     fun getGananciaDelDia(): Double {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        val query = """
-            SELECT SUM((dv.precio_unitario - p.precio_compra) * dv.cantidad)
-            FROM $TABLE_VENTA v
-            JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
-            JOIN $TABLE_PRODUCTO p ON dv.id_producto = p.id_producto
-            WHERE v.fecha LIKE ?
-        """.trimIndent()
-        return readableDatabase.rawQuery(query, arrayOf("$today%"))
-            .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+        return getGananciaDelDia(today)
     }
 
     fun getVentaDelDia(): Double {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        val query = "SELECT SUM(total) FROM $TABLE_VENTA WHERE fecha LIKE ?"
-        return readableDatabase.rawQuery(query, arrayOf("$today%"))
-            .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+        return getVentaDelDia(today)
+    }
+
+    private fun obtenerPatronesFecha(fechaFiltro: String): Array<String> {
+        val p1 = "$fechaFiltro%"
+        val partes = fechaFiltro.split("-")
+        if (partes.size == 3) {
+            val y = partes[0].toIntOrNull()
+            val m = partes[1].toIntOrNull()
+            val d = partes[2].toIntOrNull()
+            if (y != null && m != null && d != null) {
+                val p2 = String.format(Locale.US, "%02d/%02d/%04d%%", d, m, y)
+                val p3 = String.format(Locale.US, "%02d/%02d/%02d%%", d, m, y % 100)
+                return arrayOf(p1, p2, p3)
+            }
+        }
+        return arrayOf(p1, p1, p1)
     }
 
     fun getGananciaDelDia(fechaFiltro: String): Double {
+        val patterns = obtenerPatronesFecha(fechaFiltro)
         val query = """
-            SELECT SUM((dv.precio_unitario - p.precio_compra) * dv.cantidad)
+            SELECT COALESCE(SUM((dv.precio_unitario - p.precio_compra) * (dv.cantidad - COALESCE(dv.cantidad_devuelta, 0))), 0.0)
             FROM $TABLE_VENTA v
             JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
             JOIN $TABLE_PRODUCTO p ON dv.id_producto = p.id_producto
-            WHERE v.fecha LIKE ?
+            WHERE (v.fecha LIKE ? OR v.fecha LIKE ? OR v.fecha LIKE ?)
+              AND NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
         """.trimIndent()
-        return readableDatabase.rawQuery(query, arrayOf("$fechaFiltro%"))
+        return readableDatabase.rawQuery(query, patterns)
             .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
     }
 
     fun getVentaDelDia(fechaFiltro: String): Double {
-        val query = "SELECT SUM(total) FROM $TABLE_VENTA WHERE fecha LIKE ?"
-        return readableDatabase.rawQuery(query, arrayOf("$fechaFiltro%"))
+        val patterns = obtenerPatronesFecha(fechaFiltro)
+        val query = """
+            SELECT COALESCE(SUM(dv.precio_unitario * (dv.cantidad - COALESCE(dv.cantidad_devuelta, 0))), 0.0)
+            FROM $TABLE_VENTA v
+            JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
+            WHERE (v.fecha LIKE ? OR v.fecha LIKE ? OR v.fecha LIKE ?)
+              AND NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
+        """.trimIndent()
+        return readableDatabase.rawQuery(query, patterns)
             .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+    }
+
+    fun getTotalDevolucionesDelDia(fechaFiltro: String): Double {
+        val patterns = obtenerPatronesFecha(fechaFiltro)
+        val query = """
+            SELECT COALESCE(SUM(COALESCE(dv.cantidad_devuelta, 0) * dv.precio_unitario), 0.0)
+            FROM $TABLE_VENTA v
+            JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
+            WHERE (v.fecha LIKE ? OR v.fecha LIKE ? OR v.fecha LIKE ?)
+              AND dv.cantidad_devuelta > 0
+              AND NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
+        """.trimIndent()
+        return readableDatabase.rawQuery(query, patterns)
+            .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+    }
+
+    fun getTotalDevolucionesUnidades(fechaFiltro: String): Int {
+        val patterns = obtenerPatronesFecha(fechaFiltro)
+        val query = """
+            SELECT COALESCE(SUM(COALESCE(dv.cantidad_devuelta, 0)), 0)
+            FROM $TABLE_VENTA v
+            JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
+            WHERE (v.fecha LIKE ? OR v.fecha LIKE ? OR v.fecha LIKE ?)
+              AND dv.cantidad_devuelta > 0
+              AND NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
+        """.trimIndent()
+        return readableDatabase.rawQuery(query, patterns)
+            .use { if (it.moveToFirst()) it.getInt(0) else 0 }
     }
 
     fun getGananciasPorHoraDelDia(fechaFiltro: String): Map<Int, Float> {
         val mapa = mutableMapOf<Int, Float>()
+        val patterns = obtenerPatronesFecha(fechaFiltro)
         val query = """
-            SELECT CAST(strftime('%H', v.fecha) AS INTEGER) as hora,
-                   SUM((dv.precio_unitario - p.precio_compra) * dv.cantidad) as total_ganancia
+            SELECT CASE 
+                     WHEN strftime('%H', v.fecha) IS NOT NULL THEN CAST(strftime('%H', v.fecha) AS INTEGER)
+                     WHEN v.fecha LIKE '% %' THEN CAST(substr(v.fecha, instr(v.fecha, ' ') + 1, 2) AS INTEGER)
+                     ELSE 12
+                   END as hora,
+                   SUM((dv.precio_unitario - p.precio_compra) * (dv.cantidad - COALESCE(dv.cantidad_devuelta, 0))) as total_ganancia
             FROM $TABLE_VENTA v
             JOIN $TABLE_DETALLE_VENTA dv ON v.id_venta = dv.id_venta
             JOIN $TABLE_PRODUCTO p ON dv.id_producto = p.id_producto
-            WHERE v.fecha LIKE ?
+            WHERE (v.fecha LIKE ? OR v.fecha LIKE ? OR v.fecha LIKE ?)
+              AND NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
             GROUP BY hora
         """.trimIndent()
-        readableDatabase.rawQuery(query, arrayOf("$fechaFiltro%")).use { c ->
+        readableDatabase.rawQuery(query, patterns).use { c ->
+            val horaIdx = c.getColumnIndex("hora")
+            val totalIdx = c.getColumnIndex("total_ganancia")
             while (c.moveToNext()) {
-                mapa[c.getInt(c.getColumnIndexOrThrow("hora"))] =
-                    c.getFloat(c.getColumnIndexOrThrow("total_ganancia"))
+                if (horaIdx != -1 && totalIdx != -1 && !c.isNull(horaIdx) && !c.isNull(totalIdx)) {
+                    mapa[c.getInt(horaIdx)] = c.getFloat(totalIdx)
+                }
             }
         }
         return mapa
@@ -517,39 +576,24 @@ class DatabaseHelper(context: Context) :
     }
 
     fun getProductosPorCaducar(): List<Producto> {
-        val lista = mutableListOf<Producto>()
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        val query = """
-            SELECT * FROM $TABLE_PRODUCTO
-            WHERE fecha_caducidad IS NOT NULL
-              AND fecha_caducidad != ''
-              AND fecha_caducidad >= ?
-            ORDER BY fecha_caducidad ASC
-        """.trimIndent()
-        readableDatabase.rawQuery(query, arrayOf(today)).use {
-            while (it.moveToNext()) {
-                lista.add(
-                    Producto(
-                        idProducto     = it.getInt(it.getColumnIndexOrThrow("id_producto")),
-                        codigoBarras   = it.getString(it.getColumnIndexOrThrow("codigo_barras")),
-                        nombre         = it.getString(it.getColumnIndexOrThrow("nombre")),
-                        descripcion    = it.getString(it.getColumnIndexOrThrow("descripcion")) ?: "",
-                        precioVenta    = it.getDouble(it.getColumnIndexOrThrow("precio_venta")),
-                        precioCompra   = it.getDouble(it.getColumnIndexOrThrow("precio_compra")),
-                        stock          = it.getInt(it.getColumnIndexOrThrow("stock")),
-                        fechaCaducidad = it.getString(it.getColumnIndexOrThrow("fecha_caducidad"))
-                    )
-                )
-            }
-        }
-        return lista
+        val hoy = LocalDate.now()
+        val limite15Dias = hoy.plusDays(15)
+        val todos = getAllProductos()
+        return todos.mapNotNull { prod ->
+            val fecha = ProductoValidator.parsearFechaCaducidad(prod.fechaCaducidad)
+            if (fecha != null && !fecha.isBefore(hoy) && !fecha.isAfter(limite15Dias)) {
+                Pair(prod, fecha)
+            } else null
+        }.sortedBy { it.second }.map { it.first }
     }
 
     fun getReporteGanancias(): Double {
         val query = """
-            SELECT SUM((dv.precio_unitario - p.precio_compra) * dv.cantidad)
+            SELECT SUM((dv.precio_unitario - p.precio_compra) * (dv.cantidad - COALESCE(dv.cantidad_devuelta, 0)))
             FROM $TABLE_DETALLE_VENTA dv
+            JOIN $TABLE_VENTA v ON v.id_venta = dv.id_venta
             JOIN $TABLE_PRODUCTO p ON dv.id_producto = p.id_producto
+            WHERE NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
         """.trimIndent()
         return readableDatabase.rawQuery(query, null)
             .use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
@@ -728,6 +772,10 @@ class DatabaseHelper(context: Context) :
     }
 
     fun registrarFiado(idCliente: Int, monto: Double, descripcion: String = ""): Boolean {
+        val saldoActual = getSaldoPendienteCliente(idCliente)
+        if (saldoActual >= 500.0 || (saldoActual + monto) > 500.0) {
+            return false
+        }
         val db = writableDatabase
         db.beginTransaction()
         return try {
@@ -783,31 +831,131 @@ class DatabaseHelper(context: Context) :
         return lista
     }
 
-    fun getTodosLosProductosConCaducidad(): List<Producto> {
-        val lista = mutableListOf<Producto>()
-        val query = """
-            SELECT * FROM $TABLE_PRODUCTO
-            WHERE fecha_caducidad IS NOT NULL
-              AND fecha_caducidad != ''
-            ORDER BY fecha_caducidad ASC
+    // ─────────────────────────────────────────────
+    //  DEVOLUCIONES
+    // ─────────────────────────────────────────────
+
+    data class DetalleVentaItem(
+        val idDetalleVenta: Int,
+        val idVenta: Int,
+        val idProducto: Int,
+        val nombreProducto: String,
+        val cantidad: Int,
+        val cantidadDevuelta: Int,
+        val precioUnitario: Double
+    ) {
+        val cantidadDisponible: Int get() = (cantidad - cantidadDevuelta).coerceAtLeast(0)
+    }
+
+    data class VentaConDetalles(
+        val idVenta: Int,
+        val fecha: String,
+        val total: Double,
+        val detalles: List<DetalleVentaItem>
+    )
+
+    fun getVentasConDetalles(): List<VentaConDetalles> {
+        val db = readableDatabase
+        val ventas = mutableListOf<VentaConDetalles>()
+
+        val queryVentas = """
+            SELECT v.id_venta, v.fecha, v.total
+            FROM $TABLE_VENTA v
+            WHERE NOT EXISTS (SELECT 1 FROM $TABLE_FIADO f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)
+            ORDER BY v.id_venta DESC
         """.trimIndent()
-        readableDatabase.rawQuery(query, null).use {
-            while (it.moveToNext()) {
-                lista.add(
-                    Producto(
-                        idProducto     = it.getInt(it.getColumnIndexOrThrow("id_producto")),
-                        codigoBarras   = it.getString(it.getColumnIndexOrThrow("codigo_barras")),
-                        nombre         = it.getString(it.getColumnIndexOrThrow("nombre")),
-                        descripcion    = it.getString(it.getColumnIndexOrThrow("descripcion")) ?: "",
-                        precioVenta    = it.getDouble(it.getColumnIndexOrThrow("precio_venta")),
-                        precioCompra   = it.getDouble(it.getColumnIndexOrThrow("precio_compra")),
-                        stock          = it.getInt(it.getColumnIndexOrThrow("stock")),
-                        fechaCaducidad = it.getString(it.getColumnIndexOrThrow("fecha_caducidad"))
-                    )
-                )
+        db.rawQuery(queryVentas, null).use { cursorVenta ->
+            while (cursorVenta.moveToNext()) {
+                val idVenta = cursorVenta.getInt(0)
+                val fecha = cursorVenta.getString(1) ?: ""
+                val total = cursorVenta.getDouble(2)
+
+                val detalles = mutableListOf<DetalleVentaItem>()
+                val queryDetalles = """
+                    SELECT dv.id_detalle_venta, dv.id_venta, dv.id_producto,
+                           p.nombre, dv.cantidad, COALESCE(dv.cantidad_devuelta, 0), dv.precio_unitario
+                    FROM $TABLE_DETALLE_VENTA dv
+                    JOIN $TABLE_PRODUCTO p ON dv.id_producto = p.id_producto
+                    WHERE dv.id_venta = ?
+                """.trimIndent()
+                db.rawQuery(queryDetalles, arrayOf(idVenta.toString())).use { cursorDet ->
+                    while (cursorDet.moveToNext()) {
+                        detalles.add(
+                            DetalleVentaItem(
+                                idDetalleVenta   = cursorDet.getInt(0),
+                                idVenta          = cursorDet.getInt(1),
+                                idProducto       = cursorDet.getInt(2),
+                                nombreProducto   = cursorDet.getString(3) ?: "Producto",
+                                cantidad         = cursorDet.getInt(4),
+                                cantidadDevuelta = cursorDet.getInt(5),
+                                precioUnitario   = cursorDet.getDouble(6)
+                            )
+                        )
+                    }
+                }
+                ventas.add(VentaConDetalles(idVenta, fecha, total, detalles))
             }
         }
-        return lista
+        return ventas
+    }
+
+    fun procesarDevolucion(
+        idVenta: Int,
+        idDetalleVenta: Int,
+        idProducto: Int,
+        cantidadDevolver: Int,
+        montoADevolver: Double,
+        enBuenEstado: Boolean
+    ): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            // 1. Incrementar la cantidad devuelta en el detalle
+            db.execSQL(
+                "UPDATE $TABLE_DETALLE_VENTA SET cantidad_devuelta = COALESCE(cantidad_devuelta, 0) + ? WHERE id_detalle_venta = ?",
+                arrayOf(cantidadDevolver, idDetalleVenta)
+            )
+
+            // 2. Restar el monto devuelto al total de la venta
+            db.execSQL(
+                "UPDATE $TABLE_VENTA SET total = MAX(0.0, total - ?) WHERE id_venta = ?",
+                arrayOf(montoADevolver, idVenta)
+            )
+
+            // 3. Gestionar inventario / merma
+            if (enBuenEstado) {
+                // Producto en buen estado: sumar de vuelta al stock vendible
+                db.execSQL(
+                    "UPDATE $TABLE_PRODUCTO SET stock = stock + ? WHERE id_producto = ?",
+                    arrayOf(cantidadDevolver, idProducto)
+                )
+            } else {
+                // Producto caducado o dañado: registrar merma y NO regresar al stock vendible
+                val fechaHora = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
+                val cvMerma = ContentValues().apply {
+                    put("id_producto", idProducto)
+                    put("cantidad", cantidadDevolver)
+                    put("motivo", "Devolución por producto dañado/caducado (Venta #$idVenta)")
+                    put("fecha", fechaHora)
+                }
+                db.insert(TABLE_MERMA, null, cvMerma)
+            }
+
+            db.setTransactionSuccessful()
+            true
+        } catch (e: Exception) {
+            false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun getTodosLosProductosConCaducidad(): List<Producto> {
+        val todos = getAllProductos()
+        return todos.mapNotNull { prod ->
+            val fecha = ProductoValidator.parsearFechaCaducidad(prod.fechaCaducidad)
+            if (fecha != null) Pair(prod, fecha) else null
+        }.sortedBy { it.second }.map { it.first }
     }
 
     fun insertar300ProductosDePrueba() {

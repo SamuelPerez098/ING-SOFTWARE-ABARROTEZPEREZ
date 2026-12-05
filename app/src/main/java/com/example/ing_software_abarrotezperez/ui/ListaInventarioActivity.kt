@@ -4,9 +4,11 @@ import android.content.Context
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -20,6 +22,7 @@ class ListaInventarioActivity : AppCompatActivity() {
 
     private lateinit var rvInventario: RecyclerView
     private lateinit var etBuscar: EditText
+    private lateinit var tvSinExistencias: TextView
     private lateinit var adapter: ProductoAdapter
     private lateinit var dbHelper: DatabaseHelper
 
@@ -42,6 +45,7 @@ class ListaInventarioActivity : AppCompatActivity() {
         dbHelper = DatabaseHelper(this)
         rvInventario = findViewById(R.id.rvInventario)
         etBuscar = findViewById(R.id.etBuscar)
+        tvSinExistencias = findViewById(R.id.tvSinExistencias)
         rvInventario.layoutManager = LinearLayoutManager(this)
 
         verificarYFecundarProductos()
@@ -96,6 +100,14 @@ class ListaInventarioActivity : AppCompatActivity() {
                 producto.nombre.contains(query, ignoreCase = true) ||
                         producto.codigoBarras.contains(query, ignoreCase = true)
             }.toMutableList()
+        }
+
+        if (listaFiltrada.isEmpty()) {
+            rvInventario.visibility = View.GONE
+            tvSinExistencias.visibility = View.VISIBLE
+        } else {
+            tvSinExistencias.visibility = View.GONE
+            rvInventario.visibility = View.VISIBLE
         }
 
         if (::adapter.isInitialized) {

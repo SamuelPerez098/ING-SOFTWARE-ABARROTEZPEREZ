@@ -22,6 +22,7 @@ import com.example.ing_software_abarrotezperez.data.DatabaseHelper
 import com.example.ing_software_abarrotezperez.scanner.CamaraScannerActivity
 import com.example.ing_software_abarrotezperez.scanner.HidCapturador
 import com.example.ing_software_abarrotezperez.viewmodel.ScannerViewModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import java.util.Locale
@@ -106,7 +107,18 @@ class InventarioActivity : AppCompatActivity() {
         configurarMargen()
 
         btnGuardar.setOnClickListener { guardarProducto() }
-        btnLimpiar.setOnClickListener { limpiarFormulario() }
+        btnLimpiar.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setMessage("¿Desea limpiar los campos?")
+                .setPositiveButton("Aceptar") { dialog, _ ->
+                    limpiarFormulario()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancelar") { dialog, _ ->
+                    dialog.dismiss()
+                }
+                .show()
+        }
 
         // Modo cámara: abre el escáner con la cámara del teléfono
         btnCamaraScanner.setOnClickListener {

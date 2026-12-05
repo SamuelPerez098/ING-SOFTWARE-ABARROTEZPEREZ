@@ -146,16 +146,40 @@
             android:maxLength="10" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <!-- Botón de WhatsApp -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnGenerarPdfWhatsApp"
+    <!-- Botones de Acción (WhatsApp e Imprimir) -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:text="Enviar por WhatsApp"
-        android:textColor="#1A1C20"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        app:backgroundTint="#25D366"
-        app:cornerRadius="16dp" />
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnGenerarPdfWhatsApp"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:layout_marginEnd="6dp"
+            android:text="WhatsApp"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="#25D366"
+            app:cornerRadius="14dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnImprimirTicket"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:text="Imprimir Ticket"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            app:backgroundTint="#2563EB"
+            app:cornerRadius="14dp"
+            app:icon="@drawable/ic_imprimir"
+            app:iconGravity="textStart"
+            app:iconTint="#FFFFFF" />
+    </LinearLayout>
 </LinearLayout>

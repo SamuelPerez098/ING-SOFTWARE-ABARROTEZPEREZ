@@ -3,6 +3,7 @@ package com.example.ing_software_abarrotezperez.ui
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -11,10 +12,14 @@ import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -172,6 +177,11 @@ class VentaActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             confirmarVenta()
+        }
+
+        val btnIrDevoluciones = findViewById<View>(R.id.btnIrDevoluciones)
+        btnIrDevoluciones?.setOnClickListener {
+            startActivity(Intent(this, DevolucionesActivity::class.java))
         }
 
         btnCancelar.setOnClickListener { finish() }
@@ -350,6 +360,7 @@ class VentaActivity : AppCompatActivity() {
 
         val cambio = (recibidoCentavos - totalCentavos) / 100.0
         var mensajeTicketListo = construirTextoTicket(total, recibido, cambio)
+        var htmlTicketListo = generarHtmlTicket(total, recibido, cambio)
 
         val ticketView = layoutInflater.inflate(R.layout.dialog_ticket, null)
         val tvFechaHora          = ticketView.findViewById<TextView>(R.id.tvTicketFechaHora)
@@ -358,6 +369,7 @@ class VentaActivity : AppCompatActivity() {
         val tvTicketRecibido     = ticketView.findViewById<TextView>(R.id.tvTicketRecibido)
         val tvTicketCambio       = ticketView.findViewById<TextView>(R.id.tvTicketCambio)
         val btnWhatsApp          = ticketView.findViewById<MaterialButton>(R.id.btnGenerarPdfWhatsApp)
+        val btnImprimir          = ticketView.findViewById<MaterialButton>(R.id.btnImprimirTicket)
         val tilClientesTicket    = ticketView.findViewById<TextInputLayout>(R.id.tilClientesTicket)
         val autoCompleteClientes = ticketView.findViewById<MaterialAutoCompleteTextView>(R.id.spinnerClientesTicket)
         val tilTelefonoTicket    = ticketView.findViewById<TextInputLayout>(R.id.tilTelefonoTicket)
@@ -397,10 +409,7 @@ class VentaActivity : AppCompatActivity() {
             autoCompleteClientes.isEnabled = false
             tilClientesTicket.isEnabled = false
         } else {
-            val opciones = listOf("Número directo (sin cliente)") + listaClientes.map { cliente ->
-                val tel = cliente.telefono.trim()
-                if (tel.isNotEmpty()) "${cliente.nombre} · $tel" else "${cliente.nombre} (sin teléfono)"
-            }
+            val opciones = listOf("Número directo (sin cliente)") + listaClientes.map { it.nombre }
             val adapterAuto = ArrayAdapter(this, android.R.layout.simple_list_item_1, opciones)
             autoCompleteClientes.setAdapter(adapterAuto)
             autoCompleteClientes.setOnItemClickListener { _, _, position, _ ->
@@ -411,6 +420,19 @@ class VentaActivity : AppCompatActivity() {
                     return@setOnItemClickListener
                 }
                 val cliente = listaClientes[position - 1]
+                val saldoPendiente = vm.db.getSaldoPendienteCliente(cliente.idCliente)
+                if (saldoPendiente >= 500.0) {
+                    autoCompleteClientes.setText("Número directo (sin cliente)", false)
+                    etTelefonoTicket.setText("")
+                    tilTelefonoTicket.error = null
+                    tilTelefonoTicket.helperText = null
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Venta bloqueada")
+                        .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                        .setPositiveButton("Aceptar", null)
+                        .show()
+                    return@setOnItemClickListener
+                }
                 val telefonoLocal = extraerTelefonoLocal(cliente.telefono)
                 etTelefonoTicket.setText(telefonoLocal)
                 etTelefonoTicket.setSelection(telefonoLocal.length)
@@ -425,6 +447,9 @@ class VentaActivity : AppCompatActivity() {
 
         btnWhatsApp.isEnabled = false
         btnWhatsApp.alpha = 0.45f
+
+        btnImprimir.isEnabled = false
+        btnImprimir.alpha = 0.45f
 
         btnWhatsApp.setOnClickListener {
             val telefonoIngresado = etTelefonoTicket.text?.toString().orEmpty()
@@ -465,9 +490,15 @@ class VentaActivity : AppCompatActivity() {
             val idVenta = ejecutarVenta()
             if (idVenta > 0) {
                 mensajeTicketListo = mensajeTicketListo.replace("#VENTA", "#$idVenta")
+                htmlTicketListo = htmlTicketListo.replace("#VENTA", "#$idVenta")
                 btnWhatsApp.isEnabled = true
                 btnWhatsApp.alpha = 1f
-                btnWhatsApp.text = "Enviar por WhatsApp"
+                btnWhatsApp.text = "WhatsApp"
+                btnImprimir.isEnabled = true
+                btnImprimir.alpha = 1f
+                btnImprimir.setOnClickListener {
+                    imprimirTicketHtml(htmlTicketListo, idVenta)
+                }
                 btnFiado.visibility = View.GONE
                 btnCancelar.text = "Cerrar"
             } else {
@@ -508,7 +539,6 @@ class VentaActivity : AppCompatActivity() {
         }
         cursor.close()
 
-        // Si aún no hay clientes en la base de datos, abrimos directamente la ventana para crear uno
         if (clientes.isEmpty()) {
             mostrarDialogoNuevoCliente()
             return
@@ -519,12 +549,25 @@ class VentaActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle("Seleccionar Cliente (Fiado)")
             .setItems(arregloClientes) { _, which ->
-                // Si el usuario selecciona un cliente de la lista, registramos el fiado
                 val nombreSeleccionado = arregloClientes[which]
+                val cursorC = db.rawQuery("SELECT id_cliente FROM cliente WHERE nombre = ? LIMIT 1", arrayOf(nombreSeleccionado))
+                val idC = if (cursorC.moveToFirst()) cursorC.getInt(0) else -1
+                cursorC.close()
+
+                if (idC != -1) {
+                    val saldo = vm.db.getSaldoPendienteCliente(idC)
+                    if (saldo >= 500.0) {
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle("Venta bloqueada")
+                            .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                            .setPositiveButton("Aceptar", null)
+                            .show()
+                        return@setItems
+                    }
+                }
                 registrarFiado(nombreSeleccionado)
             }
             .setPositiveButton("Nuevo Cliente") { _, _ ->
-                // Botón extra por si el cliente al que se le fía no está en la lista
                 mostrarDialogoNuevoCliente()
             }
             .setNegativeButton("Cancelar", null)
@@ -561,6 +604,27 @@ class VentaActivity : AppCompatActivity() {
         }
         cursorCliente.close()
 
+        val saldoPendiente = vm.db.getSaldoPendienteCliente(idCliente.toInt())
+        val totalVenta = Math.round(itemsVenta.sumOf { it.subtotal } * 100) / 100.0
+
+        if (saldoPendiente >= 500.0) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Venta bloqueada")
+                .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                .setPositiveButton("Aceptar", null)
+                .show()
+            return
+        }
+
+        if ((saldoPendiente + totalVenta) > 500.0) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Límite de crédito alcanzado")
+                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                .setPositiveButton("Aceptar", null)
+                .show()
+            return
+        }
+
         val idVenta = vm.db.registrarVenta(itemsVenta)
         if (idVenta == -2L) {
             Aviso.error(this, "Sin stock suficiente", "No hay existencias para completar el fiado.")
@@ -571,19 +635,120 @@ class VentaActivity : AppCompatActivity() {
             return
         }
 
-        val total = Math.round(itemsVenta.sumOf { it.subtotal } * 100) / 100.0
         val cvFiado = android.content.ContentValues().apply {
             put("id_cliente", idCliente)
             put("id_venta", idVenta)
-            put("saldo_pendiente", total)
+            put("saldo_pendiente", totalVenta)
         }
         db.insert("fiado", null, cvFiado)
 
-        Aviso.exito(this, "Fiado guardado", "$nombreCliente · ${"$%.2f".format(total)}")
+        Aviso.exito(this, "Fiado guardado", "$nombreCliente · ${"$%.2f".format(totalVenta)}")
         itemsVenta.clear()
         etRecibido.text.clear()
         adapter.notifyDataSetChanged()
         actualizarTotal()
+    }
+
+    private fun generarHtmlTicket(totalVenta: Double, recibidoVenta: Double, cambioVenta: Double): String {
+        val fechaHoraActual = SimpleDateFormat("dd/MM/yyyy   HH:mm", Locale.getDefault()).format(Date())
+        val sbProductosHtml = StringBuilder()
+
+        for (item in itemsVenta) {
+            val nombreSeguro = item.producto?.nombre ?: "Producto"
+            val cant = item.cantidad
+            val precioSeguro = item.producto?.precioVenta ?: 0.0
+            val subtotal = item.subtotal
+            sbProductosHtml.append("""
+                <tr>
+                    <td>${cant}x $nombreSeguro ($${String.format(Locale.US, "%.2f", precioSeguro)})</td>
+                    <td style="text-align: right;">$${String.format(Locale.US, "%.2f", subtotal)}</td>
+                </tr>
+            """.trimIndent())
+        }
+
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+            <meta charset="utf-8">
+            <style>
+                body {
+                    font-family: 'Courier New', Courier, monospace;
+                    font-size: 12px;
+                    color: #000000;
+                    margin: 10px;
+                    padding: 0;
+                    width: 280px;
+                }
+                .header { text-align: center; font-weight: bold; margin-bottom: 8px; }
+                .title { font-size: 16px; text-transform: uppercase; }
+                .divider { border-top: 1px dashed #000; margin: 8px 0; }
+                .table { width: 100%; border-collapse: collapse; }
+                .table th { text-align: left; border-bottom: 1px dashed #000; padding-bottom: 4px; }
+                .table td { padding: 3px 0; }
+                .text-right { text-align: right; }
+                .totals { margin-top: 8px; font-weight: bold; }
+                .footer { text-align: center; margin-top: 12px; font-size: 11px; }
+            </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div class="title">ABARROTES PÉREZ</div>
+                    <div>Comprobante de Venta</div>
+                    <div class="divider"></div>
+                    <div>Fecha: $fechaHoraActual</div>
+                    <div>Venta #VENTA</div>
+                </div>
+                <div class="divider"></div>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Cant x Producto</th>
+                            <th class="text-right">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        $sbProductosHtml
+                    </tbody>
+                </table>
+                <div class="divider"></div>
+                <div class="totals">
+                    <table style="width: 100%;">
+                        <tr>
+                            <td>TOTAL:</td>
+                            <td class="text-right" style="font-size: 14px;">$${String.format(Locale.US, "%.2f", totalVenta)}</td>
+                        </tr>
+                        <tr>
+                            <td>Recibido:</td>
+                            <td class="text-right">$${String.format(Locale.US, "%.2f", recibidoVenta)}</td>
+                        </tr>
+                        <tr>
+                            <td>Cambio:</td>
+                            <td class="text-right">$${String.format(Locale.US, "%.2f", cambioVenta)}</td>
+                        </tr>
+                    </table>
+                </div>
+                <div class="divider"></div>
+                <div class="footer">
+                    ¡Gracias por su compra!<br>
+                    Abarrotes Pérez
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun imprimirTicketHtml(htmlContent: String, idVenta: Long) {
+        val webView = WebView(this)
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val printAdapter = webView.createPrintDocumentAdapter("Ticket_Venta_$idVenta")
+                val jobName = "Ticket Abarrotes Perez #$idVenta"
+                printManager.print(jobName, printAdapter, PrintAttributes.Builder().build())
+            }
+        }
+        webView.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
     }
 
     // ─────────────────────────────────────────────────────────────────────────

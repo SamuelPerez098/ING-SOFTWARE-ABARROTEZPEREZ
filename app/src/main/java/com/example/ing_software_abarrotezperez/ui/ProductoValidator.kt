@@ -49,6 +49,40 @@ object ProductoValidator {
         .toFormatter(Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT)
 
+    private val FORMATO_DD_MM_YYYY: DateTimeFormatter = DateTimeFormatterBuilder()
+        .appendValue(ChronoField.DAY_OF_MONTH, 2)
+        .appendLiteral('/')
+        .appendValue(ChronoField.MONTH_OF_YEAR, 2)
+        .appendLiteral('/')
+        .appendValue(ChronoField.YEAR, 4)
+        .toFormatter(Locale.ROOT)
+        .withResolverStyle(ResolverStyle.STRICT)
+
+    private val FORMATO_ISO: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+    /**
+     * Parsea una fecha de caducidad guardada en formatos dd/MM/yy, dd/MM/yyyy o yyyy-MM-dd.
+     * Devuelve null si no es válida o está vacía.
+     */
+    fun parsearFechaCaducidad(texto: String?): LocalDate? {
+        val limpio = texto?.trim().orEmpty()
+        if (limpio.isEmpty()) return null
+
+        try {
+            return LocalDate.parse(limpio, FORMATO_CADUCIDAD)
+        } catch (_: Exception) {}
+
+        try {
+            return LocalDate.parse(limpio, FORMATO_DD_MM_YYYY)
+        } catch (_: Exception) {}
+
+        try {
+            return LocalDate.parse(limpio, FORMATO_ISO)
+        } catch (_: Exception) {}
+
+        return null
+    }
+
     /** Parsea un precio aceptando punto o coma decimal. Devuelve null si es vacío, inválido o no finito. */
     fun parsearPrecio(texto: String?): Double? {
         val limpio = texto?.trim()?.replace(',', '.') ?: return null
