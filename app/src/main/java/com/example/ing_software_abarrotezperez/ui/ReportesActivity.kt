@@ -3,10 +3,16 @@ package com.example.ing_software_abarrotezperez.ui
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 import android.animation.ObjectAnimator
-import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -18,6 +24,10 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -52,7 +62,9 @@ import com.example.ing_software_abarrotezperez.ai.insights.TipoInsight
 import com.example.ing_software_abarrotezperez.ai.insights.Visto
 import com.example.ing_software_abarrotezperez.ai.repository.SqliteAssistantRepository
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -63,6 +75,7 @@ class ReportesActivity : AppCompatActivity() {
     private lateinit var tvTituloReportes: TextView
     private lateinit var tvGananciaDia: TextView
     private lateinit var tvVentaDia: TextView
+    private lateinit var tvDevolucionesDia: TextView
     private lateinit var rvCaducidad: RecyclerView
     private lateinit var lineChart: LineChart
 
@@ -113,6 +126,7 @@ class ReportesActivity : AppCompatActivity() {
         tvTituloReportes = findViewById(R.id.tvTituloReportes)
         tvGananciaDia = findViewById(R.id.tvGananciaDia)
         tvVentaDia = findViewById(R.id.tvVentaDia)
+        tvDevolucionesDia = findViewById(R.id.tvDevolucionesDia)
         rvCaducidad = findViewById(R.id.rvCaducidad)
         lineChart = findViewById(R.id.lineChartGanancias)
 
@@ -135,6 +149,9 @@ class ReportesActivity : AppCompatActivity() {
         fechaFiltro = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
         btnRegresar.setOnClickListener { finish() }
+
+        val btnExportarPdf = findViewById<ImageButton>(R.id.btnExportarPdf)
+        btnExportarPdf?.setOnClickListener { exportarReportePdf() }
 
         // La campanita abre el panel de resumen
         btnCampanita.setOnClickListener { abrirPanel() }
@@ -324,24 +341,37 @@ class ReportesActivity : AppCompatActivity() {
         lineChart.description.isEnabled = false
         lineChart.setDrawGridBackground(false)
         lineChart.legend.isEnabled = false
+        lineChart.setTouchEnabled(true)
+        lineChart.isDragEnabled = true
+        lineChart.setScaleEnabled(false)
+        lineChart.setPinchZoom(false)
+
+        val colorTextoSecundario = MaterialColors.getColor(lineChart, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
+        val colorBorde = MaterialColors.getColor(lineChart, com.google.android.material.R.attr.colorOutlineVariant, Color.LTGRAY)
 
         val xAxis = lineChart.xAxis
         xAxis.position = XAxis.XAxisPosition.BOTTOM
-        xAxis.axisMinimum = 7f
-        xAxis.axisMaximum = 18f
+        xAxis.axisMinimum = 6f
+        xAxis.axisMaximum = 22f
         xAxis.granularity = 1f
         xAxis.isGranularityEnabled = true
-        xAxis.setLabelCount(12, true)
+        xAxis.setLabelCount(9, false)
         xAxis.setDrawGridLines(false)
+        xAxis.textColor = colorTextoSecundario
         xAxis.valueFormatter = object : ValueFormatter() {
             override fun getAxisLabel(value: Float, axis: AxisBase?): String {
-                if (value < 7f || value > 18f) return ""
-                return "${value.toInt()}:00"
+                val hora = value.toInt()
+                if (hora < 6 || hora > 22) return ""
+                return "$hora:00"
             }
         }
 
         val yAxisLeft = lineChart.axisLeft
         yAxisLeft.axisMinimum = 0f
+        yAxisLeft.textColor = colorTextoSecundario
+        yAxisLeft.gridColor = colorBorde
+        yAxisLeft.setDrawGridLines(true)
+
         lineChart.axisRight.isEnabled = false
     }
 
@@ -350,37 +380,47 @@ class ReportesActivity : AppCompatActivity() {
     // ======================================================================
     private fun cargarDatosDeReportes() {
         val gananciaDia = dbHelper.getGananciaDelDia(fechaFiltro)
-        tvGananciaDia.text = "$${String.format("%.2f", gananciaDia)}"
+        tvGananciaDia.text = "$${String.format(Locale.US, "%.2f", gananciaDia)}"
 
         val ventaDia = dbHelper.getVentaDelDia(fechaFiltro)
-        tvVentaDia.text = "$${String.format("%.2f", ventaDia)}"
+        tvVentaDia.text = "$${String.format(Locale.US, "%.2f", ventaDia)}"
+
+        val devolucionesDia = dbHelper.getTotalDevolucionesDelDia(fechaFiltro)
+        val devolucionesUnidades = dbHelper.getTotalDevolucionesUnidades(fechaFiltro)
+        tvDevolucionesDia.text = if (devolucionesUnidades > 0) {
+            "$${String.format(Locale.US, "%.2f", devolucionesDia)} ($devolucionesUnidades ${if (devolucionesUnidades == 1) "ud" else "uds"})"
+        } else {
+            "$0.00 (0 uds)"
+        }
 
         cargarDatosGrafico()
 
-        // Lista de caducidades
+        // Lista de caducidades: Vencidos (< hoy) y Próximos a caducar (entre hoy y los próximos 15 días)
         val todosLosProductos = dbHelper.getAllProductos()
-        val sdf = SimpleDateFormat("dd/MM/yy", Locale.getDefault())
-        val hoy = Date()
+        val hoy = LocalDate.now()
+        val limite15Dias = hoy.plusDays(15)
 
         val listaProcesada = todosLosProductos
-            .filter { !it.fechaCaducidad.isNullOrEmpty() }
-            .sortedBy { producto ->
-                try { sdf.parse(producto.fechaCaducidad!!) } catch (e: Exception) { Date(Long.MAX_VALUE) }
-            }
-            .map { prod ->
+            .mapNotNull { prod ->
+                val fechaCad = ProductoValidator.parsearFechaCaducidad(prod.fechaCaducidad) ?: return@mapNotNull null
                 var productoProcesado = prod
-                try {
-                    val fechaCad = sdf.parse(prod.fechaCaducidad!!)
-                    if (fechaCad != null && fechaCad.before(hoy)) {
-                        if (prod.stock > 0) {
-                            dbHelper.registrarMerma(prod.idProducto, prod.stock, "Caducado")
-                            productoProcesado = prod.copy(stock = 0)
-                        }
+
+                if (fechaCad.isBefore(hoy)) {
+                    if (prod.stock > 0) {
+                        dbHelper.registrarMerma(prod.idProducto, prod.stock, "Caducado")
+                        productoProcesado = prod.copy(stock = 0)
                     }
-                } catch (e: Exception) { }
-                productoProcesado
+                }
+
+                if (!fechaCad.isAfter(limite15Dias)) {
+                    Pair(productoProcesado, fechaCad)
+                } else {
+                    null
+                }
             }
-            .toMutableList()
+            .sortedBy { it.second }
+            .map { it.first }
+
         listaCaducidad = listaProcesada
 
         val umbral = AssistantConfig(this).lowStockThreshold
@@ -389,32 +429,231 @@ class ReportesActivity : AppCompatActivity() {
         cambiarModoTabla(modoTabla)
     }
 
+    private fun exportarReportePdf() {
+        val pdfDocument = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = pdfDocument.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val paintTitulo = Paint().apply {
+            color = Color.parseColor("#1E293B")
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        val paintSubtitulo = Paint().apply {
+            color = Color.parseColor("#475569")
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+        }
+
+        val paintSeccion = Paint().apply {
+            color = Color.parseColor("#2563EB")
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        val paintTexto = Paint().apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+        }
+
+        val paintRojo = Paint().apply {
+            color = Color.parseColor("#DC2626")
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+        }
+
+        val paintAmbar = Paint().apply {
+            color = Color.parseColor("#D97706")
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+        }
+
+        val paintLinea = Paint().apply {
+            color = Color.parseColor("#CBD5E1")
+            strokeWidth = 1f
+        }
+
+        var y = 45f
+
+        // Header
+        canvas.drawText("ABARROTES PÉREZ - REPORTE DE VENTAS", 40f, y, paintTitulo)
+        y += 20f
+
+        val fechaHoyStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+        canvas.drawText("Fecha de generación: $fechaHoyStr", 40f, y, paintSubtitulo)
+        y += 15f
+        canvas.drawText("Filtro de fecha del reporte: $fechaFiltro", 40f, y, paintSubtitulo)
+        y += 20f
+
+        canvas.drawLine(40f, y, 555f, y, paintLinea)
+        y += 20f
+
+        // Resumen total
+        canvas.drawText("1. RESUMEN DE VENTAS Y GANANCIAS", 40f, y, paintSeccion)
+        y += 20f
+
+        val gananciaDia = dbHelper.getGananciaDelDia(fechaFiltro)
+        val ventaDia = dbHelper.getVentaDelDia(fechaFiltro)
+        val devolucionesDia = dbHelper.getTotalDevolucionesDelDia(fechaFiltro)
+        val devolucionesUnidades = dbHelper.getTotalDevolucionesUnidades(fechaFiltro)
+
+        canvas.drawText("• Total Ganancias del Día: $${String.format(Locale.US, "%.2f", gananciaDia)}", 50f, y, paintTexto)
+        y += 18f
+        canvas.drawText("• Total Ventas del Día: $${String.format(Locale.US, "%.2f", ventaDia)}", 50f, y, paintTexto)
+        y += 18f
+        canvas.drawText("• Total Devoluciones del Día: $${String.format(Locale.US, "%.2f", devolucionesDia)} ($devolucionesUnidades ${if (devolucionesUnidades == 1) "unidad" else "unidades"})", 50f, y, paintTexto)
+        y += 22f
+
+        canvas.drawLine(40f, y, 555f, y, paintLinea)
+        y += 20f
+
+        // Desglose de Ventas por hora
+        canvas.drawText("2. DESGLOSE DE GANANCIAS POR HORA", 40f, y, paintSeccion)
+        y += 20f
+
+        val gananciasPorHora = dbHelper.getGananciasPorHoraDelDia(fechaFiltro)
+        var hayVentas = false
+        for (hora in 6..22) {
+            val g = gananciasPorHora[hora] ?: 0f
+            if (g > 0f) {
+                hayVentas = true
+                canvas.drawText("  $hora:00 hrs -> $${String.format(Locale.US, "%.2f", g)}", 50f, y, paintTexto)
+                y += 16f
+            }
+        }
+        if (!hayVentas) {
+            canvas.drawText("  Sin ganancias registradas para las horas de este día.", 50f, y, paintSubtitulo)
+            y += 16f
+        }
+        y += 15f
+
+        canvas.drawLine(40f, y, 555f, y, paintLinea)
+        y += 20f
+
+        // Productos Vencidos y Próximos a Caducar
+        canvas.drawText("3. PRODUCTOS VENCIDOS Y PRÓXIMOS A CADUCAR", 40f, y, paintSeccion)
+        y += 20f
+
+        val hoy = LocalDate.now()
+        val todos = dbHelper.getAllProductos()
+        val caducidades = todos.mapNotNull { prod ->
+            val fecha = ProductoValidator.parsearFechaCaducidad(prod.fechaCaducidad)
+            if (fecha != null) Pair(prod, fecha) else null
+        }.sortedBy { it.second }
+
+        if (caducidades.isEmpty()) {
+            canvas.drawText("  No hay productos con fecha de caducidad registrada.", 50f, y, paintSubtitulo)
+            y += 16f
+        } else {
+            for ((prod, fecha) in caducidades) {
+                if (y > 800f) break
+                val dias = ChronoUnit.DAYS.between(hoy, fecha).toInt()
+                val estadoText = when {
+                    dias < 0 -> "VENCIDO"
+                    dias == 0 -> "VENCE HOY"
+                    else -> "$dias días restantes"
+                }
+                val paintEst = if (dias <= 0) paintRojo else paintAmbar
+                canvas.drawText("  • ${prod.nombre} (Stock: ${prod.stock}) - Cad: ${prod.fechaCaducidad} [$estadoText]", 50f, y, paintEst)
+                y += 16f
+            }
+        }
+
+        pdfDocument.finishPage(page)
+
+        val nombreArchivo = "Reporte_Ventas_${fechaFiltro.replace("-", "")}.pdf"
+        val cacheFile = File(cacheDir, nombreArchivo)
+
+        try {
+            FileOutputStream(cacheFile).use { out ->
+                pdfDocument.writeTo(out)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, nombreArchivo)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uriDownloads = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uriDownloads != null) {
+                    contentResolver.openOutputStream(uriDownloads)?.use { out ->
+                        pdfDocument.writeTo(out)
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val pubFile = File(downloadsDir, nombreArchivo)
+                FileOutputStream(pubFile).use { out ->
+                    pdfDocument.writeTo(out)
+                }
+            }
+
+            Toast.makeText(this, "Reporte PDF guardado en Descargas", Toast.LENGTH_LONG).show()
+
+            val fileUri = FileProvider.getUriForFile(this, "$packageName.fileprovider_pdf", cacheFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(fileUri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(Intent.createChooser(intent, "Abrir Reporte PDF"))
+
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error al generar PDF: ${e.message}", Toast.LENGTH_LONG).show()
+        } finally {
+            pdfDocument.close()
+        }
+    }
+
     private fun cargarDatosGrafico() {
         val gananciasPorHora = dbHelper.getGananciasPorHoraDelDia(fechaFiltro)
         val entries = ArrayList<Entry>()
 
-        for (hora in 7..18) {
+        for (hora in 6..22) {
             val ganancia = gananciasPorHora[hora] ?: 0f
             entries.add(Entry(hora.toFloat(), ganancia))
         }
 
-        val sinDatos = entries.all { it.y == 0f }
-        llGraficaVacia.visibility = if (sinDatos) View.VISIBLE else View.GONE
-        lineChart.visibility = if (sinDatos) View.GONE else View.VISIBLE
+        val sinDatos = entries.all { it.y <= 0f }
+        if (sinDatos) {
+            lineChart.visibility = View.GONE
+            llGraficaVacia.visibility = View.VISIBLE
+        } else {
+            llGraficaVacia.visibility = View.GONE
+            lineChart.visibility = View.VISIBLE
 
-        val dataSet = LineDataSet(entries, "Ganancias")
-        dataSet.color = Color.parseColor("#2563EB")
-        dataSet.setCircleColor(Color.parseColor("#2563EB"))
-        dataSet.lineWidth = 3f
-        dataSet.circleRadius = 5f
-        dataSet.setDrawCircleHole(true)
-        dataSet.valueTextSize = 10f
-        dataSet.setDrawFilled(true)
-        dataSet.fillColor = Color.parseColor("#802563EB")
+            val colorPrimario = ContextCompat.getColor(this, R.color.reportes_azul)
+            val colorSurface = MaterialColors.getColor(lineChart, com.google.android.material.R.attr.colorSurface, Color.WHITE)
+            val colorOnSurface = MaterialColors.getColor(lineChart, com.google.android.material.R.attr.colorOnSurface, Color.BLACK)
 
-        val lineData = LineData(dataSet)
-        lineChart.data = lineData
-        lineChart.invalidate()
+            val dataSet = LineDataSet(entries, "Ganancias")
+            dataSet.color = colorPrimario
+            dataSet.setCircleColor(colorPrimario)
+            dataSet.circleHoleColor = colorSurface
+            dataSet.lineWidth = 2.5f
+            dataSet.circleRadius = 4f
+            dataSet.setDrawCircleHole(true)
+            dataSet.valueTextSize = 10f
+            dataSet.valueTextColor = colorOnSurface
+            dataSet.setDrawFilled(true)
+            dataSet.fillColor = colorPrimario
+            dataSet.fillAlpha = 50
+            dataSet.valueFormatter = object : ValueFormatter() {
+                override fun getFormattedValue(value: Float): String {
+                    return if (value > 0f) String.format(Locale.US, "$%.0f", value) else ""
+                }
+            }
+
+            val lineData = LineData(dataSet)
+            lineChart.data = lineData
+            lineChart.notifyDataSetChanged()
+            lineChart.invalidate()
+        }
     }
 
     // ======================================================================
@@ -501,12 +740,8 @@ class ReportesActivity : AppCompatActivity() {
         override fun areContentsTheSame(a: DatabaseHelper.Producto, b: DatabaseHelper.Producto) = a == b
     }
 
-    private fun parseFechaCaducidad(s: String?): Date? {
-        if (s.isNullOrEmpty()) return null
-        for (fmt in listOf("dd/MM/yyyy", "dd/MM/yy")) {
-            try { return SimpleDateFormat(fmt, Locale.getDefault()).parse(s) } catch (e: Exception) { }
-        }
-        return null
+    private fun parseFechaCaducidad(s: String?): LocalDate? {
+        return ProductoValidator.parsearFechaCaducidad(s)
     }
 
     private fun pintarInsignia(tv: TextView, ambar: Boolean) {
@@ -603,11 +838,8 @@ class ReportesActivity : AppCompatActivity() {
                 holder.tvInsignia.text = producto.fechaCaducidad ?: "—"
                 pintarInsignia(holder.tvInsignia, ambar = true)
             } else {
-                val hoy = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                }.time
-                val dias = ((fecha.time - hoy.time) / (1000 * 60 * 60 * 24)).toInt()
+                val hoy = LocalDate.now()
+                val dias = ChronoUnit.DAYS.between(hoy, fecha).toInt()
                 when {
                     dias < 0 -> { holder.tvInsignia.text = "Vencido"; pintarInsignia(holder.tvInsignia, ambar = false) }
                     dias == 0 -> { holder.tvInsignia.text = "Vence hoy"; pintarInsignia(holder.tvInsignia, ambar = false) }

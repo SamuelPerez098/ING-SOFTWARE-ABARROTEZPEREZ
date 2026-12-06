@@ -83,16 +83,16 @@ FROM producto p WHERE 1 = 1 {TEST} ORDER BY p.nombre ASC"""
 
     // ?1 = desde, ?2 = hasta (exclusivo)
     const val SALES_TOTALS = """SELECT COALESCE(SUM(v.total),0), COUNT(*) FROM venta v
-WHERE v.fecha >= ?1 AND v.fecha < ?2"""
+WHERE v.fecha >= ?1 AND v.fecha < ?2 AND NOT EXISTS (SELECT 1 FROM fiado f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)"""
 
     const val SALES_FIADO = """SELECT COALESCE(SUM(v.total),0) FROM venta v
 JOIN fiado f ON f.id_venta = v.id_venta WHERE v.fecha >= ?1 AND v.fecha < ?2"""
 
-    const val SALES_UNITS_PROFIT = """SELECT COALESCE(SUM(dv.cantidad),0),
-       COALESCE(SUM((dv.precio_unitario - p.precio_compra) * dv.cantidad),0)
+    const val SALES_UNITS_PROFIT = """SELECT COALESCE(SUM(dv.cantidad - COALESCE(dv.cantidad_devuelta, 0)),0),
+       COALESCE(SUM((dv.precio_unitario - p.precio_compra) * (dv.cantidad - COALESCE(dv.cantidad_devuelta, 0))),0)
 FROM detalle_venta dv JOIN venta v ON v.id_venta = dv.id_venta
 JOIN producto p ON p.id_producto = dv.id_producto
-WHERE v.fecha >= ?1 AND v.fecha < ?2"""
+WHERE v.fecha >= ?1 AND v.fecha < ?2 AND NOT EXISTS (SELECT 1 FROM fiado f WHERE f.id_venta = v.id_venta AND f.saldo_pendiente > 0.001)"""
 
     // ?1 = desde, ?2 = hasta (exclusivo), ?3 = límite
     const val TOP_SELLING = """SELECT p.nombre, SUM(dv.cantidad) AS u, SUM(dv.cantidad * dv.precio_unitario) AS m

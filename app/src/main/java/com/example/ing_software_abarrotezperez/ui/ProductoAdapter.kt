@@ -109,33 +109,42 @@ class ProductoAdapter(
             input.setText(producto.precioVenta.toString())
             builder.setView(input)
 
-            builder.setPositiveButton("Guardar Precio") { _, _ ->
+            builder.setPositiveButton("Guardar Precio", null)
+            builder.setNegativeButton("Cancelar") { dialog, _ -> dialog.cancel() }
+            val dialog = builder.create()
+            dialog.show()
+
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val nuevoPrecioStr = input.text.toString()
-                if (nuevoPrecioStr.isNotEmpty()) {
-                    val nuevoPrecio = nuevoPrecioStr.toDouble()
+                val errorPrecio = ProductoValidator.validarPrecioPromocion(
+                    nuevoPrecioStr,
+                    producto.precioCompra
+                )
+                if (errorPrecio != null) {
+                    input.error = errorPrecio
+                    input.requestFocus()
+                    avisar { Aviso.error(it, "Precio inválido", errorPrecio) }
+                    return@setOnClickListener
+                }
 
-                    // --- NUEVA VALIDACIÓN: PRECIO DE COMPRA ---
-                    if (nuevoPrecio < producto.precioCompra) {
-                        avisar { Aviso.error(it, "Precio inválido", "No puede ser menor a la compra: ${"$%.2f".format(producto.precioCompra)}") }
-                        return@setPositiveButton // Detiene la ejecución aquí, no guarda en BD
-                    }
-                    // ------------------------------------------
+                val nuevoPrecio = ProductoValidator.parsearPrecio(nuevoPrecioStr)!!
+                val exito = dbHelper.actualizarPrecioVenta(producto.codigoBarras, nuevoPrecio)
 
-                    // Actualizar en Base de Datos
-                    val exito = dbHelper.actualizarPrecioVenta(producto.codigoBarras, nuevoPrecio)
-
-                    if (exito) {
-                        // Actualizar la lista visualmente
-                        producto.precioVenta = nuevoPrecio
-                        notifyItemChanged(position)
-                        avisar { Aviso.exito(it, "Precio actualizado", "${producto.nombre} · ${"$%.2f".format(nuevoPrecio)}") }
+                if (exito) {
+                    producto.precioVenta = nuevoPrecio
+                    @Suppress("DEPRECATION")
+                    val pos = holder.adapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        notifyItemChanged(pos)
                     } else {
-                        avisar { Aviso.error(it, "No se actualizó el precio", producto.nombre) }
+                        notifyDataSetChanged()
                     }
+                    dialog.dismiss()
+                    avisar { Aviso.exito(it, "Precio actualizado", "${producto.nombre} · ${"$%.2f".format(nuevoPrecio)}") }
+                } else {
+                    avisar { Aviso.error(it, "No se actualizó el precio", producto.nombre) }
                 }
             }
-            builder.setNegativeButton("Cancelar") { dialog, _ -> dialog.cancel() }
-            builder.show()
         }
 
         // LÓGICA DEL BOTÓN ELIMINAR (BASURERO)

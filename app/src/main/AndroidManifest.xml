@@ -63,6 +63,7 @@
         <activity android:name=".MainActivity" />
         <activity android:name=".ui.FiadoActivity" />
         <activity android:name=".ui.DetalleFiadoActivity" />
+        <activity android:name=".ui.DevolucionesActivity" />
         <activity android:name=".ui.MermasActivity" />
         <activity android:name=".ui.ConfiguracionActivity" />
         <activity android:name=".ui.PerfilActivity" />
