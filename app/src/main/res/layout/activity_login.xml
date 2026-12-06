@@ -54,6 +54,58 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="14sp" />
 
+        <!-- Método principal: huella digital -->
+        <LinearLayout
+            android:id="@+id/layoutHuella"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <FrameLayout
+                android:id="@+id/ivHuella"
+                android:layout_width="96dp"
+                android:layout_height="96dp"
+                android:background="@drawable/bg_badge_suave"
+                android:clickable="true"
+                android:contentDescription="Entrar con huella digital"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackgroundBorderless">
+
+                <ImageView
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_huella"
+                    app:tint="#001845" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Toca el sensor para entrar"
+                android:textColor="?attr/colorOnSurface"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/btnUsarPassword"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="Usar usuario y contraseña" />
+        </LinearLayout>
+
+        <!-- Respaldo: usuario y contraseña -->
+        <LinearLayout
+            android:id="@+id/layoutCredenciales"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
         <com.google.android.material.textfield.TextInputLayout
             style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
@@ -101,6 +153,17 @@
             android:backgroundTint="#001845"
             android:text="Entrar"
             android:textSize="24sp" />
+
+
+            <Button
+                android:id="@+id/btnUsarHuella"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Usar huella digital"
+                android:visibility="gone" />
+        </LinearLayout>
 
     </LinearLayout>
 
