@@ -79,10 +79,10 @@ class DetalleFiadoActivity : AppCompatActivity() {
 
     private fun mostrarDialogoNuevoFiado(tvSaldoTotal: TextView, rvFiados: RecyclerView, tvSinDeudas: TextView) {
         val saldoPendiente = db.getSaldoPendienteCliente(idCliente)
-        if (saldoPendiente >= 500.0) {
+        if (saldoPendiente >= 200.0) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Límite de crédito alcanzado")
-                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $200.00. Debe abonar o liquidar antes de registrar otra deuda.")
                 .setPositiveButton("Aceptar", null)
                 .show()
             return
@@ -119,10 +119,10 @@ class DetalleFiadoActivity : AppCompatActivity() {
             }
 
             val saldoActual = db.getSaldoPendienteCliente(idCliente)
-            if (saldoActual >= 500.0 || (saldoActual + monto) > 500.0) {
+            if (saldoActual >= 200.0 || (saldoActual + monto) > 200.0) {
                 MaterialAlertDialogBuilder(this)
                     .setTitle("Límite de crédito alcanzado")
-                    .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                    .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $200.00. Debe abonar o liquidar antes de registrar otra deuda.")
                     .setPositiveButton("Aceptar", null)
                     .show()
                 return@setOnClickListener

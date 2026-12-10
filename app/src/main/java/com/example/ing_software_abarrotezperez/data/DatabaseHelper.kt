@@ -773,7 +773,7 @@ class DatabaseHelper(context: Context) :
 
     fun registrarFiado(idCliente: Int, monto: Double, descripcion: String = ""): Boolean {
         val saldoActual = getSaldoPendienteCliente(idCliente)
-        if (saldoActual >= 500.0 || (saldoActual + monto) > 500.0) {
+        if (saldoActual >= 200.0 || (saldoActual + monto) > 200.0) {
             return false
         }
         val db = writableDatabase
