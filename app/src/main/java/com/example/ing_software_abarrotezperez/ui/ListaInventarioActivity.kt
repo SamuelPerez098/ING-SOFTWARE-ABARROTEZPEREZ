@@ -5,29 +5,45 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.ing_software_abarrotezperez.R
 import com.example.ing_software_abarrotezperez.data.DatabaseHelper
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import java.text.Collator
 import java.util.Locale
+import kotlin.math.ceil
 
 class ListaInventarioActivity : AppCompatActivity() {
 
     private lateinit var rvInventario: RecyclerView
     private lateinit var etBuscar: EditText
     private lateinit var tvSinExistencias: TextView
+    private lateinit var layoutPaginacion: View
+    private lateinit var spElementosPorPagina: Spinner
+    private lateinit var btnPaginaAnterior: MaterialButton
+    private lateinit var btnPaginaSiguiente: MaterialButton
+    private lateinit var tvPaginaInfo: TextView
+
     private lateinit var adapter: ProductoAdapter
     private lateinit var dbHelper: DatabaseHelper
 
     // Lista maestra intacta en memoria
     private var listaCompleta: MutableList<DatabaseHelper.Producto> = mutableListOf()
+    // Lista de productos filtrada según búsqueda u ordenamiento
+    private var listaFiltrada: MutableList<DatabaseHelper.Producto> = mutableListOf()
+
+    private var elementosPorPagina = 10
+    private var paginaActual = 1
+    private var totalPaginas = 1
 
     private enum class CriterioOrden { RECIENTES, NOMBRE, PRECIO, STOCK }
 
@@ -46,9 +62,16 @@ class ListaInventarioActivity : AppCompatActivity() {
         rvInventario = findViewById(R.id.rvInventario)
         etBuscar = findViewById(R.id.etBuscar)
         tvSinExistencias = findViewById(R.id.tvSinExistencias)
+        layoutPaginacion = findViewById(R.id.layoutPaginacion)
+        spElementosPorPagina = findViewById(R.id.spElementosPorPagina)
+        btnPaginaAnterior = findViewById(R.id.btnPaginaAnterior)
+        btnPaginaSiguiente = findViewById(R.id.btnPaginaSiguiente)
+        tvPaginaInfo = findViewById(R.id.tvPaginaInfo)
+
         rvInventario.layoutManager = LinearLayoutManager(this)
 
         verificarYFecundarProductos()
+        configurarPaginacion()
 
         etBuscar.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -82,8 +105,7 @@ class ListaInventarioActivity : AppCompatActivity() {
         aplicarOrden()
 
         if (!::adapter.isInitialized) {
-            // Pasamos una COPIA (.toMutableList()) para que el adapter nunca vacíe listaCompleta
-            adapter = ProductoAdapter(this, listaCompleta.toMutableList(), dbHelper)
+            adapter = ProductoAdapter(this, mutableListOf(), dbHelper)
             rvInventario.adapter = adapter
         }
 
@@ -92,8 +114,7 @@ class ListaInventarioActivity : AppCompatActivity() {
 
     private fun filtrarLista(textoBuscado: String) {
         val query = textoBuscado.trim()
-        // Siempre creamos una lista nueva (.toMutableList()) para proteger listaCompleta
-        val listaFiltrada = if (query.isEmpty()) {
+        listaFiltrada = if (query.isEmpty()) {
             listaCompleta.toMutableList()
         } else {
             listaCompleta.filter { producto ->
@@ -102,17 +123,97 @@ class ListaInventarioActivity : AppCompatActivity() {
             }.toMutableList()
         }
 
+        paginaActual = 1
+        actualizarVistaPaginada()
+    }
+
+    private fun configurarPaginacion() {
+        val opcionesCantidades = arrayOf("10", "30", "50", "100", "Todos")
+        val spinnerAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, opcionesCantidades).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        spElementosPorPagina.adapter = spinnerAdapter
+        spElementosPorPagina.setSelection(0, false)
+
+        spElementosPorPagina.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val seleccion = opcionesCantidades.getOrNull(position) ?: "10"
+                val nuevaCantidad = if (seleccion == "Todos") Int.MAX_VALUE else (seleccion.toIntOrNull() ?: 10)
+                if (elementosPorPagina != nuevaCantidad) {
+                    elementosPorPagina = nuevaCantidad
+                    paginaActual = 1
+                    actualizarVistaPaginada()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        btnPaginaAnterior.setOnClickListener {
+            if (elementosPorPagina != Int.MAX_VALUE && paginaActual > 1) {
+                paginaActual--
+                actualizarVistaPaginada()
+                rvInventario.scrollToPosition(0)
+            }
+        }
+
+        btnPaginaSiguiente.setOnClickListener {
+            if (elementosPorPagina != Int.MAX_VALUE && paginaActual < totalPaginas) {
+                paginaActual++
+                actualizarVistaPaginada()
+                rvInventario.scrollToPosition(0)
+            }
+        }
+    }
+
+    private fun actualizarVistaPaginada() {
         if (listaFiltrada.isEmpty()) {
             rvInventario.visibility = View.GONE
+            layoutPaginacion.visibility = View.GONE
             tvSinExistencias.visibility = View.VISIBLE
+            if (::adapter.isInitialized) {
+                adapter.actualizarDatos(mutableListOf())
+            }
+            return
+        }
+
+        tvSinExistencias.visibility = View.GONE
+        rvInventario.visibility = View.VISIBLE
+        layoutPaginacion.visibility = View.VISIBLE
+
+        if (elementosPorPagina == Int.MAX_VALUE) {
+            totalPaginas = 1
+            paginaActual = 1
+
+            if (::adapter.isInitialized) {
+                adapter.actualizarDatos(listaFiltrada.toMutableList())
+            }
+
+            tvPaginaInfo.text = "1 / 1"
+            btnPaginaAnterior.isEnabled = false
+            btnPaginaSiguiente.isEnabled = false
+            return
+        }
+
+        totalPaginas = maxOf(1, ceil(listaFiltrada.size.toDouble() / elementosPorPagina).toInt())
+        paginaActual = paginaActual.coerceIn(1, totalPaginas)
+
+        val desdeIndice = ((paginaActual - 1) * elementosPorPagina).coerceIn(0, listaFiltrada.size)
+        val hastaIndice = (desdeIndice + elementosPorPagina).coerceIn(desdeIndice, listaFiltrada.size)
+
+        val paginaProductos = if (desdeIndice < hastaIndice) {
+            listaFiltrada.subList(desdeIndice, hastaIndice).toMutableList()
         } else {
-            tvSinExistencias.visibility = View.GONE
-            rvInventario.visibility = View.VISIBLE
+            mutableListOf()
         }
 
         if (::adapter.isInitialized) {
-            adapter.actualizarDatos(listaFiltrada)
+            adapter.actualizarDatos(paginaProductos)
         }
+
+        tvPaginaInfo.text = "$paginaActual / $totalPaginas"
+        btnPaginaAnterior.isEnabled = (paginaActual > 1)
+        btnPaginaSiguiente.isEnabled = (paginaActual < totalPaginas)
     }
 
     private fun configurarOrdenamiento() {
@@ -130,9 +231,13 @@ class ListaInventarioActivity : AppCompatActivity() {
         autoOrden.setAdapter(ordenAdapter)
         autoOrden.setText("Más recientes", false)
 
-        // Asegura que siempre se muestren las 4 opciones al tocar el selector
         autoOrden.setOnClickListener {
             autoOrden.showDropDown()
+        }
+        autoOrden.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                autoOrden.showDropDown()
+            }
         }
 
         autoOrden.setOnItemClickListener { _, _, position, _ ->

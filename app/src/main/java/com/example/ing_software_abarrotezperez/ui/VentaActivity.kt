@@ -421,14 +421,14 @@ class VentaActivity : AppCompatActivity() {
                 }
                 val cliente = listaClientes[position - 1]
                 val saldoPendiente = vm.db.getSaldoPendienteCliente(cliente.idCliente)
-                if (saldoPendiente >= 500.0) {
+                if (saldoPendiente >= 200.0) {
                     autoCompleteClientes.setText("Número directo (sin cliente)", false)
                     etTelefonoTicket.setText("")
                     tilTelefonoTicket.error = null
                     tilTelefonoTicket.helperText = null
                     MaterialAlertDialogBuilder(this)
                         .setTitle("Venta bloqueada")
-                        .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                        .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $200.00 o más.")
                         .setPositiveButton("Aceptar", null)
                         .show()
                     return@setOnItemClickListener
@@ -556,10 +556,10 @@ class VentaActivity : AppCompatActivity() {
 
                 if (idC != -1) {
                     val saldo = vm.db.getSaldoPendienteCliente(idC)
-                    if (saldo >= 500.0) {
+                    if (saldo >= 200.0) {
                         MaterialAlertDialogBuilder(this)
                             .setTitle("Venta bloqueada")
-                            .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                            .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $200.00 o más.")
                             .setPositiveButton("Aceptar", null)
                             .show()
                         return@setItems
@@ -607,19 +607,19 @@ class VentaActivity : AppCompatActivity() {
         val saldoPendiente = vm.db.getSaldoPendienteCliente(idCliente.toInt())
         val totalVenta = Math.round(itemsVenta.sumOf { it.subtotal } * 100) / 100.0
 
-        if (saldoPendiente >= 500.0) {
+        if (saldoPendiente >= 200.0) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Venta bloqueada")
-                .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $500.00 o más.")
+                .setMessage("No se puede realizar la venta. El cliente seleccionado tiene un adeudo acumulado de $200.00 o más.")
                 .setPositiveButton("Aceptar", null)
                 .show()
             return
         }
 
-        if ((saldoPendiente + totalVenta) > 500.0) {
+        if ((saldoPendiente + totalVenta) > 200.0) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Límite de crédito alcanzado")
-                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $500.00. Debe abonar o liquidar antes de registrar otra deuda.")
+                .setMessage("Este cliente ha alcanzado el límite máximo de adeudo de $200.00. Debe abonar o liquidar antes de registrar otra deuda.")
                 .setPositiveButton("Aceptar", null)
                 .show()
             return
